@@ -181,6 +181,10 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
             "--title", f"venide_{game_id}",
             "--allow-partial",
         ])
+        run_cmd([
+            sys.executable, str(ROOT / "scripts" / "lift_spu_jobs.py"),
+            "--game", game_id,
+        ])
 
 
 def step_build(games: list[str], args: argparse.Namespace) -> None:

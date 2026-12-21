@@ -218,4 +218,71 @@ Verdict Day as well:
    `m_depth` at `+0x14`, `m_buffer` at `+0x18`, `m_direction` at `+0x24`, and
    the 15-slot waiter ring at `+0x30` (`(head<<10)|(head2<<5)|tail` mod 30).
    Implementing `_cellSpursLFQueueInitialize` and `_cellSpursLFQueuePushBody`
-   enables all 4 SPU DCX decompression workers (~0–1 ms per asset).
+   enables all 4 SPU DCX decompression workers (~0–1 ms per asset). All lockline
+   mutations run under `spu_lockline_lock()` using direct `vm_base` big-endian
+   accessors + `spu_coh_notify_write()` (never calling `vm_write*` while holding
+   `spu_lockline_lock()`, which would self-deadlock on SPU-reserved lines).
+6. **`cellSail` + `cellPamfReader` Lifecycle (`port/common/venide_hle.cpp`)**:
+   ACV's background menus (`inisettings_bg.pam`), opening (`acv_opening.pam`),
+   chapter intro (`chap00_movie.pam`), and tutorial clips (`tu_move.pam`) use
+   Sony `cellSail` + `cellPamf`. Implementing the `CellSailPlayer` state
+   machine (with `CELL_SAIL_EVENT_ES_OPENED = 9`), `CellSailFuture`, adapter
+   stubs, and `cellPamfReader*` overrides lets every movie initialize, play, and
+   stop cleanly without hanging scene transitions.
+7. **Leak-Free 512-Slot `cellSpursEventFlag` Pool (`port/common/venide_hle.cpp`)**:
+   Dantelion2 allocates 65+ transient taskset event flags across heap addresses
+   during asset streaming, exhausting `ps3recomp`'s 64-slot non-recycling pool.
+   A 512-slot pool that recycles on `cellSpursEventFlagDetachLv2EventQueue` and
+   chains `g_spu_line_commit_hook` / `g_rsx_main_release_hook` eliminates
+   `CELL_SPURS_TASK_ERROR_NOMEM` stalls.
+8. **`cellOskDialog` Auto-Complete (`port/common/venide_hle.cpp`)**: ACV calls
+   `cellOskDialogLoadAsync` directly without `cellOskDialogInit` and listens on
+   sysutil slot 3 for `0x502` (`LOADED`), `0x503` (`FINISHED`), and `0x504`
+   (`UNLOADED`). Auto-completing with `"Raven"` (overridable via
+   `VENIDE_OSK_TEXT`) and queueing lifecycle events across slots `0..3`
+   completes Pilot Name entry cleanly.
+9. **Thread-Safe SPURS Task Dispatch & Priority Event Queues (`patches/ps3recomp-venide.patch`)**:
+   Replaced racy globals `g_ydkj_real_taskset_ea` / `g_ydkj_real_taskid` in
+   `cellSpursCreateTask` with `spu_workload_dispatch_async_for_task()` so
+   concurrent DCX decompression tasksets never signal the wrong taskset, and
+   ordered `sys_event_queue_receive` wakeups by PPU thread priority.
+10. **Inline Jump-Table Discovery Fix (`engine/tools/ppu_lifter.py`)**:
+    `_scan_lo()` in `discover_jump_tables()` previously treated inline `.word`
+    jump tables placed immediately after a `bctr` (e.g. `0x0021A508` after
+    `0x0021A504 bctr`) as function boundaries, leaving 164 inline jump tables
+    unrecognized across ACV's 109,570 lifted functions and causing stack
+    corruption + `DLConditionSignal` panics right after `Ac4SortieScene`. Fixing
+    `_scan_lo()` reduced unrecognized inline jump tables from 164 -> 0 and
+    eliminated all panics and NULL indirect calls.
+11. **28 Embedded `JOBCRT Ver13` SPURS Job Binaries (`scripts/lift_spu_jobs.py`)**:
+    In addition to the 24 ELF-header SPU images, ACV `EBOOT.elf` embeds 28 raw
+    Sony SDK `JOBCRT Ver13` SPURS job binaries (`0x01A21F00`..`0x01AA9E00`),
+    including **Edge Geometry** (`0x01A25580`, 44,064 B) and `AppJobQueue`
+    animation/IK/TOD/collision jobs. `scripts/lift_spu_jobs.py` wraps each at
+    `LS 0x0`, lifts all 28 with `spu_lifter.py`, and registers both `+0x50` and
+    `+0x40` FNV-1a-64 fingerprints in `jobmods_register.c` (52 total lifted SPU
+    images in `venide-acv`, 0 SPURS job misses).
+12. **`cellSpursJq` (`AppJobQueue` + `EdgeGeometry_JobQueue`) (`port/common/venide_hle.cpp`)**:
+    Populated the real big-endian guest `CellSpursJobQueue` (`+0x10 = ring_ea`,
+    `+0x14/+0x16 = depth`, `+0x7A = 1` `isSubmitWithEntryLock`, `+0x580..0x5FF`
+    port bitmap) and `CellSpursJobQueuePort` (`+0x18 = descBuf`, `+0x1C = numDesc`,
+    `+0x1E = sizeDesc`, `+0x20 = jq_ea`) structures decoded from `spu_0001`.
+    A background worker woken by `g_spu_line_commit_hook` pops SPU-pushed Edge
+    Geometry jobs, runs them via `spu_workload_dispatch_job()`, and signals
+    `CellSpursJobQueueSemaphore` at `port + 0x00`. Over **268,000 live Edge
+    Geometry jobs** execute across the Prologue (`m0299`), patching every RSX
+    JTS hole cleanly (`0` FIFO resyncs, `0` panics, `0` halts, `0` misses).
+
+### Verified Milestone State (ACV `BLUS30516` `01.03`)
+
+Cold boot -> Logos -> Autosave -> `NewGameLoad` -> Welcome -> Setup -> Emblem ->
+Pilot Name OSK (`Raven`) -> Opening Movie (`acv_opening.pam`) -> `Ac4SortieScene`
+(3,500+ DCX jobs, `m0299`/`m0100`, 60+ 3D objects, `e5020`, `o1663`) -> **Live
+3D Prologue Intro Cutscene (`m0299`, helicopters, smoke plumes, clouds)** ->
+**Live 3D Prologue HUD (`Recon 50`)** -> **Live `Basic Movement` In-Game
+Tutorial** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`).
+
+- **Known visual follow-up**: Opaque deferred/MRT Edge Geometry meshes (AC body,
+  helicopter fuselage, overpass deck) need G-buffer / MRT pass inspection in the
+  Vulkan RSX draw engine (skybox, lighting/particles, rotors, HUD, and UI render
+  cleanly).
