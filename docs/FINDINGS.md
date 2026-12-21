@@ -241,7 +241,7 @@ Verdict Day as well:
    (`UNLOADED`). Auto-completing with `"Raven"` (overridable via
    `VENIDE_OSK_TEXT`) and queueing lifecycle events across slots `0..3`
    completes Pilot Name entry cleanly.
-9. **Thread-Safe SPURS Task Dispatch & Priority Event Queues (`patches/ps3recomp-venide.patch`)**:
+9. **Thread-Safe SPURS Task Dispatch & Priority Event Queues (`engine` fork `Zexyen/ps3recomp@venide`)**:
    Replaced racy globals `g_ydkj_real_taskset_ea` / `g_ydkj_real_taskid` in
    `cellSpursCreateTask` with `spu_workload_dispatch_async_for_task()` so
    concurrent DCX decompression tasksets never signal the wrong taskset, and
