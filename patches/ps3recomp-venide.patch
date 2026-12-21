@@ -15,7 +15,7 @@ index 1d3c7272..54e10dba 100644
              return CELL_OK;
          }
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index 4929d89c..2538db32 100644
+index 4929d89c..0839b45b 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -1135,7 +1135,7 @@ static int s_report_hold_pass = 0;    /* this drain stopped on a held GET_REPORT
@@ -190,7 +190,16 @@ index 4929d89c..2538db32 100644
      *getoff = land;
  }
  
-@@ -2766,16 +2780,21 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2361,6 +2375,8 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live, u3
+      * for NV406E RELEASE. */
+     if ((m == 0x1D70u || m == 0x1D74u) && !gcm_get_eq_put())
+         vm_write32(GCM_CONTROL_GUEST_ADDR + 4, end_off);
++    if (m == 0x1D70u || m == 0x1D74u || m == 0x50u)
++        rsx_draw_engine_sync_main_surfaces();
+     /* #466: rsx_state feeds only the legacy vtable backend. With the draw
+      * engine up and no vtable registered, the state it builds is never read,
+      * so only the methods with effects outside it are worth handing over.
+@@ -2766,16 +2782,21 @@ static void gcm_rsx_process_fifo_unlocked(void)
                    if (put != s_fifo_getoff) {
                        extern unsigned long long ps3_ms_now(void);
                        const unsigned long long now = ps3_ms_now();
@@ -222,6 +231,99 @@ index 4929d89c..2538db32 100644
                            park_off = 0;
                            gcm_fifo_dump_around(s_fifo_getoff);
                            gcm_fifo_resync_why("jump-park", &s_fifo_getoff, put);
+@@ -2864,6 +2885,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                     }
+                     if (m == 0x64u)      s_sema_offset = v;
+                     else if (m == 0x6Cu) {
++                        rsx_draw_engine_sync_main_surfaces();
+                         /* The RSX has fetched past a RELEASE before its
+                          * semaphore write lands, so a guest that sees the
+                          * label must also see `get` past the command. `get`
+diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
+index f8a97a62..748a06c8 100644
+--- a/libs/video/rsx_draw_engine.c
++++ b/libs/video/rsx_draw_engine.c
+@@ -875,6 +875,8 @@ static void eng_churn_note(u32 kind, u32 location, u32 offset, u32 ofmt, u32 ow,
+  * sample resolution, so the same memory declared without antialiasing is a
+  * different layout, and drawing it into the larger target would squeeze the
+  * frame into its left part. */
++static int eng_surface_to_guest(u32 slot);
++
+ static u32 eng_surface_get(u32 location, u32 offset, u32 want_w, u32 want_h,
+                           rsx_be_format want_fmt, u32 pitch, u32 aa_grid)
+ {
+@@ -936,6 +938,8 @@ static u32 eng_surface_get(u32 location, u32 offset, u32 want_w, u32 want_h,
+     }
+     if (s->feedback) { g.be->texture_release(g.be->user, s->feedback); s->feedback = 0; }
+     s->feedback_pass = 0;
++    if (s->handle && s->location == 1u && s->guest_dirty)
++        eng_surface_to_guest(slot);
+     if (s->handle) g.be->color_target_release(g.be->user, s->handle);
+     s->location = location; s->offset = offset;
+     s->w = want_w; s->h = want_h; s->fmt = want_fmt; s->aa_grid = aa_grid;
+@@ -4206,6 +4210,21 @@ void rsx_draw_engine_flush(void)
+         g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
+ }
+ 
++/* Flush any dirty main-memory (CELL_GCM_LOCATION_MAIN) colour render targets
++ * back to guest RAM before an RSX fence/label becomes visible to PPU/SPU.
++ * Titles bake procedural/painted textures (e.g. Armored Core V AC part paint &
++ * decals at 1:0x00100000) into main memory and read them back on CPU/SPU
++ * without a 2D RSX transfer. Zero-cost when no location==1 target is dirty. */
++void rsx_draw_engine_sync_main_surfaces(void)
++{
++    if (!g.ready || !g.be->readback) return;
++    for (u32 i = 0; i < g.n_surfaces; i++) {
++        eng_surface* s = &g.surfaces[i];
++        if (s->handle && s->location == 1u && s->guest_dirty)
++            eng_surface_to_guest(i);
++    }
++}
++
+ void rsx_draw_engine_present(void)
+ {
+     /* A host that drives the flip itself gets whichever buffer the guest's
+diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
+index 5b3d235b..1cc1d7a1 100644
+--- a/libs/video/rsx_draw_engine.h
++++ b/libs/video/rsx_draw_engine.h
+@@ -359,6 +359,7 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+ /* The guest's SET_REFERENCE sync point: submit and wait, so a title spinning
+  * on its fence sees the GPU catch up. */
+ void rsx_draw_engine_flush(void);
++void rsx_draw_engine_sync_main_surfaces(void);
+ 
+ /* Present whatever the frame has recorded, for a host that drives the flip
+  * itself rather than through the FIFO's 0xE944. */
+diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
+index 6f325854..2c83d3a7 100644
+--- a/libs/video/rsx_vulkan_backend.c
++++ b/libs/video/rsx_vulkan_backend.c
+@@ -4473,9 +4473,22 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+         if (!(s_e2.warned & 32u)) { VK_LOG("engine: draw into colour format %d with a pipeline built for %d skipped\n", (int)rt0->fmt, (int)P->rt_fmt); s_e2.warned |= 32u; }
+         return;
+     }
+-    const u32 w = rt0->w, h = rt0->h;
++    u32 w = rt0->w, h = rt0->h;
+     vk_eng_obj* zo = vk_eng_get(s_eng_bound.depth, VK_ENG_DEPTH);
+-    VkImageView dview = (zo && zo->w >= w && zo->h >= h) ? zo->im.view : vk_eng_scratch_depth(w, h);
++    /* A depth-only pass (e.g. Dantelion2 Z-prepass, rt_sel=0) can pair a real
++     * depth target (1280x720) with an oversized placeholder color target
++     * (0x00000000 @ 1024x1024). Dropping `zo` for scratch depth threw away the
++     * entire Z-prepass so the skybox overwrote the 3D scene. When depth/stencil
++     * is active, bind `zo` and clamp the framebuffer to min(color, depth). */
++    const int use_depth = P->rs.depth_test || P->rs.depth_write || P->rs.stencil_enable;
++    VkImageView dview;
++    if (zo && ((zo->w >= w && zo->h >= h) || use_depth)) {
++        if (zo->w < w) w = zo->w;
++        if (zo->h < h) h = zo->h;
++        dview = zo->im.view;
++    } else {
++        dview = vk_eng_scratch_depth(w, h);
++    }
+     if (!dview) return;
+     const u32 dkey = (zo && dview == zo->im.view) ? s_eng_bound.depth : 0xFFFFFFFFu;
+ 
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
 index d884d0e8..3cb18057 100644
 --- a/runtime/spu/spu_workload.c

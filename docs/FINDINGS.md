@@ -273,16 +273,36 @@ Verdict Day as well:
     Geometry jobs** execute across the Prologue (`m0299`), patching every RSX
     JTS hole cleanly (`0` FIFO resyncs, `0` panics, `0` halts, `0` misses).
 
+13. **Vulkan Depth-Only Z-Prepass Binding (`engine/libs/video/rsx_vulkan_backend.c`)**:
+    Dantelion2's 283-draw Z-prepass (`rt_sel = 0`, `clip = 1024x720`) pairs the
+    real `1280x720` depth buffer (`zeta 0x00DD0000`) with a cached `1024x1024`
+    placeholder color target (`A 0x00000000`). `vk_eng_draw()` previously
+    required `zo->w >= rt0->w && zo->h >= rt0->h` (`720 >= 1024` -> false) and
+    substituted `scratch_depth`, leaving `0x00DD0000` at `1.0` so the skybox
+    (`z = 1.0`, `GL_LEQUAL`) painted over all 259 opaque 3D world draws. Keeping
+    `zo` bound and clamping framebuffer dimensions to `min(color, depth)` when
+    depth/stencil is active restores full 3D depth occlusion across the entire
+    city, helicopters, and player AC.
+14. **Main-Memory AC Paint Texture Readback (`engine/libs/video/rsx_draw_engine.c` & `cellGcmSys.c`)**:
+    Dantelion2 bakes customized AC part paint/camo/weathering/emblem textures
+    (23 surfaces: `512x256`, `1024x512`, `512x512`, `256x256`, `128x128`,
+    `64x64`) into a `CELL_GCM_LOCATION_MAIN` scratch render target
+    (`1:0x00100000`) and reads them back from main memory to DXT-compress into
+    VRAM without issuing a 2D RSX transfer. Adding
+    `rsx_draw_engine_sync_main_surfaces()` (called before RSX fence/label
+    writes `0x50`/`0x6C`/`0x1D70`/`0x1D74` and before replacing a dirty
+    `location == 1` surface, zero-cost when none are dirty) restores full
+    metallic/painted AC part textures on the player Armored Core.
+
 ### Verified Milestone State (ACV `BLUS30516` `01.03`)
 
 Cold boot -> Logos -> Autosave -> `NewGameLoad` -> Welcome -> Setup -> Emblem ->
 Pilot Name OSK (`Raven`) -> Opening Movie (`acv_opening.pam`) -> `Ac4SortieScene`
-(3,500+ DCX jobs, `m0299`/`m0100`, 60+ 3D objects, `e5020`, `o1663`) -> **Live
-3D Prologue Intro Cutscene (`m0299`, helicopters, smoke plumes, clouds)** ->
-**Live 3D Prologue HUD (`Recon 50`)** -> **Live `Basic Movement` In-Game
-Tutorial** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`).
-
-- **Known visual follow-up**: Opaque deferred/MRT Edge Geometry meshes (AC body,
-  helicopter fuselage, overpass deck) need G-buffer / MRT pass inspection in the
-  Vulkan RSX draw engine (skybox, lighting/particles, rotors, HUD, and UI render
-  cleanly).
+(3,500+ DCX jobs, 23 AC paint bakes, `m0299`/`m0100`, 60+ 3D objects, `e5020`,
+`o1663`) -> **Full 3D Prologue Intro Cutscene (`m0299`, textured transport
+helicopter, skyscrapers, banners, fire/smoke, clouds)** -> **Basic Movement
+Tutorial (dismissable)** -> **Live Playable 3D Prologue (`Head for the
+rendezvous point.`, textured & lit player Armored Core, 3D city street,
+semi-truck, billboards, 3D `Route` waypoint HUD)** on Vulkan
+(`PS3RECOMP_VK_GUEST_PROGRAMS=1`), with `0` panics, `0` halts, `0` SPURS job
+misses, and `0` RSX FIFO resyncs across 324,000+ live Edge Geometry jobs.
