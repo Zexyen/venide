@@ -193,9 +193,23 @@ function(venide_add_game_target)
         set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
             COMPILE_OPTIONS "/w;/bigobj")
     else()
-        set(VENIDE_PPU_OPT_FLAGS "-O2" "-w" "-ffp-contract=off" "-DPPU_FAST_FP")
+        set(VENIDE_PPU_OPT_FLAGS "-O2" "-w" "-ffp-contract=off" "-DPPU_FAST_FP" "-DPPU_FAST_MM")
         if(VENIDE_HAS_AVX2_FMA)
-            list(APPEND VENIDE_PPU_OPT_FLAGS "-mavx2" "-mfma")
+            list(APPEND VENIDE_PPU_OPT_FLAGS "-mavx2" "-mfma" "-mprefer-vector-width=128")
+            if(NOT CMAKE_CROSSCOMPILING)
+                include(CheckCSourceRuns)
+                set(_venide_saved_movbe_flags "${CMAKE_REQUIRED_FLAGS}")
+                set(CMAKE_REQUIRED_FLAGS "-mmovbe")
+                check_c_source_runs("
+                    #include <stdint.h>
+                    volatile uint32_t x = 0x12345678u;
+                    int main(void) { return __builtin_bswap32(x) == 0x78563412u ? 0 : 1; }
+                " VENIDE_HAS_MOVBE)
+                set(CMAKE_REQUIRED_FLAGS "${_venide_saved_movbe_flags}")
+                if(VENIDE_HAS_MOVBE)
+                    list(APPEND VENIDE_PPU_OPT_FLAGS "-mmovbe")
+                endif()
+            endif()
             if(VENIDE_HAS_AVX512_VBMI)
                 list(APPEND VENIDE_PPU_OPT_FLAGS "-mavx512f" "-mavx512vl" "-mavx512bw" "-mavx512dq" "-mavx512vbmi")
             endif()
