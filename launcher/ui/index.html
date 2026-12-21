@@ -769,11 +769,12 @@ function renderTitle() {
 
   const g = gameOf(focusGame);
   setText($("#t-sel-name"), g.title);
-  const res = findRow("resolution"), fs = findRow("fullscreen"), aud = findRow("audio");
+  const res = findRow("resolution"), rsc = findRow("resolution_scale"), fs = findRow("fullscreen"), aud = findRow("audio");
   setText($("#t-note"), [
     g.title_id,
     g.dump.app_ver && `v${g.dump.app_ver}`,
     res && val(res),
+    rsc && val(rsc) !== "720p" && `Render ${val(rsc) === "2160p" ? "4K" : val(rsc) === "2880p" ? "5K" : val(rsc)}`,
     fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed"),
     aud && !isOn(val(aud)) && "No Audio",
   ].filter(Boolean).join(" · "));

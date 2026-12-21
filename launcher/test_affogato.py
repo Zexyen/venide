@@ -165,6 +165,10 @@ class Validation(unittest.TestCase):
         ok = lambda k, v, p="linux": affogato.validate(self.catalog, k, v, platform=p)
         for res in ("720p", "1080p", "1440p", "2160p"):
             ok("resolution", res)
+        for scale in ("720p", "1080p", "1440p", "2160p", "2880p"):
+            ok("resolution_scale", scale)
+        self.bad("resolution_scale", "480p")
+        self.bad("resolution_scale", "200")
         ok("fullscreen", "on")
         ok("audio_buffer_ms", "40")
         ok("button_prompts", "playstation")

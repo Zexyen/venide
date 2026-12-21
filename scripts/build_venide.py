@@ -270,6 +270,8 @@ def step_run(game_id: str, args: argparse.Namespace) -> None:
     env.setdefault("PS3_VERBOSE", "0")
     env.setdefault("GCM_HANDLER_THREAD", "1")
 
+    if args.res_scale:
+        env["PS3RECOMP_RSX_RES_SCALE"] = str(args.res_scale)
     run_cmd([str(launcher), game_id, str(elf)], env=env)
 
 
@@ -290,6 +292,8 @@ def main() -> None:
     ap.add_argument("--build-type", default=None, help="CMAKE_BUILD_TYPE (default: toolkit -O1)")
     ap.add_argument("--auto-games", action="store_true",
                     help="Pass -DVENIDE_GAMES=auto during build")
+    ap.add_argument("--res-scale", default=None,
+                    help="Internal RSX render resolution for 'run' (e.g. 720p, 1080p, 1440p, 2160p, 4K)")
     ap.add_argument("-j", "--jobs", type=int, default=None, help="Parallel jobs")
     args = ap.parse_args()
 

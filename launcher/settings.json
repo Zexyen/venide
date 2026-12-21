@@ -24,6 +24,27 @@
           "help": "The host window size for the RSX present backend. 720p matches the PS3 titles' native 1280x720 output."
         },
         {
+          "key": "resolution_scale",
+          "label": "Render resolution",
+          "kind": "choice",
+          "values": [
+            "720p",
+            "1080p",
+            "1440p",
+            "2160p",
+            "2880p"
+          ],
+          "labels": [
+            "720p (Native)",
+            "1080p (1920x1080)",
+            "1440p (2560x1440)",
+            "4K (3840x2160)",
+            "5K (5120x2880)"
+          ],
+          "default": "720p",
+          "help": "Internal RSX rendering resolution (PS3RECOMP_RSX_RES_SCALE). Higher values render 3D geometry, shadows, and post-processing sharper than native 720p."
+        },
+        {
           "key": "fullscreen",
           "label": "Fullscreen",
           "kind": "choice",

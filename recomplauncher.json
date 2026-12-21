@@ -162,6 +162,47 @@
       }
     },
     {
+      "id": "resolution_scale",
+      "label": "Render Resolution",
+      "group": "Display",
+      "help": "Internal RSX rendering resolution. Higher values render 3D geometry, shadows, and post-processing sharper than native 720p.",
+      "choices": [
+        {
+          "label": "720p (Native)",
+          "set": {
+            "resolution_scale": "720p"
+          }
+        },
+        {
+          "label": "1080p (1920x1080)",
+          "set": {
+            "resolution_scale": "1080p"
+          }
+        },
+        {
+          "label": "1440p (2560x1440)",
+          "set": {
+            "resolution_scale": "1440p"
+          }
+        },
+        {
+          "label": "4K (3840x2160)",
+          "set": {
+            "resolution_scale": "2160p"
+          }
+        },
+        {
+          "label": "5K (5120x2880)",
+          "set": {
+            "resolution_scale": "2880p"
+          }
+        }
+      ],
+      "defaults": {
+        "resolution_scale": "720p"
+      }
+    },
+    {
       "id": "fullscreen",
       "label": "Fullscreen",
       "group": "Display",

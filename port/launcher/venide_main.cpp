@@ -147,6 +147,12 @@ void apply_settings_to_env(const std::map<std::string, std::string>& s)
         else if (*res == "1440p") { set_env_default("VENIDE_WINDOW_WIDTH", "2560"); set_env_default("VENIDE_WINDOW_HEIGHT", "1440"); }
         else if (*res == "2160p") { set_env_default("VENIDE_WINDOW_WIDTH", "3840"); set_env_default("VENIDE_WINDOW_HEIGHT", "2160"); }
     }
+    if (auto* scale = get("resolution_scale"); scale && !scale->empty())
+        set_env_default("PS3RECOMP_RSX_RES_SCALE", scale->c_str());
+    if (auto* thresh = get("resolution_scale_threshold"); thresh && !thresh->empty()) {
+        int tv = std::atoi(thresh->c_str());
+        if (tv > 0) set_env_default("PS3RECOMP_RSX_RES_SCALE_THRESHOLD", std::to_string(tv).c_str());
+    }
     if (auto* fs_val = get("fullscreen"); fs_val && is_on(*fs_val))
         set_env_default("PS3RECOMP_FULLSCREEN", "1");
     if (auto* fp = get("flip_pacing"))
@@ -194,7 +200,7 @@ void print_usage(const char* argv0, const fs::path& exe_dir)
     std::printf("Venide -- Armored Core V & Verdict Day Native PC Launcher\n\n");
     std::printf("Usage:\n");
     std::printf("  %s <acv|acvd> [path/to/EBOOT.elf] [extra args...]\n", argv0);
-    std::printf("  %s --title <acv|acvd> [--data DIR] [--vfs DIR] [--hdd0 DIR] [--eboot PATH]\n", argv0);
+    std::printf("  %s --title <acv|acvd> [--data DIR] [--vfs DIR] [--hdd0 DIR] [--eboot PATH] [--res-scale RES]\n", argv0);
     std::printf("  %s --list\n", argv0);
     std::printf("  %s --list-games\n\n", argv0);
     std::printf("Targets:\n");
@@ -223,6 +229,7 @@ int main(int argc, char** argv)
     std::string vfs_arg;
     std::string hdd0_arg;
     std::string eboot_arg;
+    std::string res_scale_arg;
     std::vector<std::string> extra_args;
 
     for (int i = 1; i < argc; ++i) {
@@ -268,6 +275,10 @@ int main(int argc, char** argv)
             eboot_arg = next_val("--eboot");
         } else if (arg.rfind("--eboot=", 0) == 0) {
             eboot_arg = arg.substr(8);
+        } else if (arg == "--res-scale") {
+            res_scale_arg = next_val("--res-scale");
+        } else if (arg.rfind("--res-scale=", 0) == 0) {
+            res_scale_arg = arg.substr(12);
         } else if (game_id.empty() && !arg.empty() && arg[0] != '-') {
             game_id = arg;
         } else if (eboot_arg.empty() && !arg.empty() && arg[0] != '-') {
@@ -328,6 +339,7 @@ int main(int argc, char** argv)
     }
 
     apply_settings_to_env(settings);
+    if (!res_scale_arg.empty()) set_env_force("PS3RECOMP_RSX_RES_SCALE", res_scale_arg.c_str());
     if (!vfs_arg.empty()) set_env_force("PS3_VFS_ROOT", vfs_arg.c_str());
     if (!hdd0_arg.empty()) set_env_force("PS3_HDD0_ROOT", hdd0_arg.c_str());
     if (!std::getenv("PS3_GAMEDATA_ROOT")) {
