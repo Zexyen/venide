@@ -2,6 +2,10 @@
 
 # VENIDE
 
+<p>
+  <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
+</p>
+
 A shared native PC static recompilation project for *Armored Core V* (PS3,
 NTSC-U, `BLUS30516`) and *Armored Core: Verdict Day* (PS3, NTSC-U,
 `BLUS31194`), built on [sp00nznet/ps3recomp](https://github.com/sp00nznet/ps3recomp).
