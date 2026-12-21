@@ -52,6 +52,8 @@ int  spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
                                uint32_t job_ea, uint32_t job_desc_size);
 void spu_lockline_lock(void);
 void spu_lockline_unlock(void);
+void spu_lockline_lock_ea(uint32_t ea);
+void spu_lockline_unlock_ea(uint32_t ea);
 int  spu_coh_is_reserved(uint32_t line);
 void spu_coh_notify_write(uint32_t line);
 void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param);
@@ -1460,7 +1462,7 @@ static void venide_jq_signal_sem(uint32_t sem_ea)
 {
     if (!sem_ea) return;
     uint32_t wake_waiter = 0;
-    spu_lockline_lock();
+    spu_lockline_lock_ea(sem_ea);
     uint32_t w0  = venide_jq_r32(sem_ea + 0x00u);
     int32_t  cnt = ((int32_t)(w0 << 3)) >> 3;
     cnt += 1;
@@ -1471,7 +1473,7 @@ static void venide_jq_signal_sem(uint32_t sem_ea)
         venide_jq_w32(sem_ea + 0x00u, (w0 & 0xE0000000u) | ((uint32_t)cnt & 0x1FFFFFFFu));
     }
     if (spu_coh_is_reserved(sem_ea & ~127u)) spu_coh_notify_write(sem_ea & ~127u);
-    spu_lockline_unlock();
+    spu_lockline_unlock_ea(sem_ea);
     if (wake_waiter) {
         spu_taskset_signal_task(wake_waiter & ~0x7Fu, wake_waiter & 0x7Fu);
     }
@@ -1544,12 +1546,12 @@ static bool venide_jq_pop_one(const VenideJqSlot& slot,
         next_pop = 0;
         wrapped = true;
     }
-    spu_lockline_lock();
+    spu_lockline_lock_ea(slot.jq_ea);
     venide_jq_w16(slot.jq_ea + 0x00u, next_pop);
     if (wrapped) vm_base[slot.jq_ea + 0x07u] ^= 0x40u;
     if (spu_coh_is_reserved(slot.jq_ea & ~127u))
         spu_coh_notify_write(slot.jq_ea & ~127u);
-    spu_lockline_unlock();
+    spu_lockline_unlock_ea(slot.jq_ea);
 
     uint32_t sz_code = (uint32_t)((entry & 0xFu) >> 1);
     job_ea_out  = (uint32_t)(entry & 0xFFFFFFF0ull);
@@ -1623,7 +1625,7 @@ static void venide_jq_worker_loop(uint32_t worker_id)
         pthread_setname_np(pthread_self(), tname);
     }
 #endif
-    spurs_job_set_spu_num(worker_id);
+    spurs_job_set_spu_num(worker_id < 6u ? worker_id : 5u);
     /* Dedicated SPU-only worker thread: pin MXCSR to RZ+FTZ+DAZ once so
      * spu_run_with_halt skips stmxcsr/ldmxcsr on every Edge Geometry job. */
     spu_float_mode_pin_thread();
@@ -1646,7 +1648,7 @@ static void venide_jq_worker_loop(uint32_t worker_id)
          * park cleanly on the CV so idle workers do not contend with spu_0001
          * for SMT execution ports. */
         if ((++idle_spins & 31u) != 0u ||
-            std::chrono::steady_clock::now() - last_active < std::chrono::microseconds(600)) {
+            std::chrono::steady_clock::now() - last_active < std::chrono::microseconds(350)) {
             for (int p = 0; p < 64; p++) venide_cpu_pause();
             continue;
         }
@@ -1669,14 +1671,15 @@ static void venide_jq_ensure_worker()
     }
     bool expected = false;
     if (g_jq_worker_started.compare_exchange_strong(expected, true)) {
-        /* ACV initializes DLSpursManager with nSpus=4, so Edge Geometry keys
-         * per-SPU output rings on spu_num in 0..3. Default to 4 workers (the
-         * exact hardware SPU count) so every spu_num stays in bounds. */
+        /* ACV allocates EdgeGeomOutputBufferInfo.ringInfo[0..3] (per-SPU) plus
+         * atomic sharedInfo (used when ringInfo[4..5] are empty). Using 6 workers
+         * on 12+ logical-CPU hosts saturates Edge Geometry without exceeding the
+         * 6-slot Edge ringInfo table (workers 4..5 atomically share sharedInfo). */
         unsigned hc = std::thread::hardware_concurrency();
-        uint32_t nworkers = (hc >= 8u) ? 4u : 3u;
+        uint32_t nworkers = (hc >= 12u) ? 6u : (hc >= 8u) ? 4u : 3u;
         if (const char* e = std::getenv("VENIDE_JQ_WORKERS"); e && *e) {
             long v = std::strtol(e, nullptr, 10);
-            if (v >= 1 && v <= 6) nworkers = (uint32_t)v;
+            if (v >= 1 && v <= 8) nworkers = (uint32_t)v;
         }
         std::fprintf(stderr, "[venide/jq] starting %u SPU JobQueue worker(s)\n", nworkers);
         for (uint32_t w = 0; w < nworkers; w++) {
@@ -1747,6 +1750,8 @@ static void hle_venide_jq_create(ppu_context* ctx)
     ctx->gpr[3] = 0;
 }
 
+extern "C" int64_t sys_memory_allocate(ppu_context* ctx);
+
 static void hle_venide_jq_port_init_desc(ppu_context* ctx)
 {
     /* cellSpursJobQueuePortInitializeWithDescriptorBuffer(port, jq, buf, sizeDesc, numDesc, isStatic) */
@@ -1755,6 +1760,43 @@ static void hle_venide_jq_port_init_desc(ppu_context* ctx)
     uint32_t desc_buf  = (uint32_t)ctx->gpr[5];
     uint32_t size_desc = (uint32_t)ctx->gpr[6];
     uint32_t num_desc  = (uint32_t)ctx->gpr[7];
+
+    /* Expand tiny SPU descriptor buffers (ACV uses numDesc=43 on a 1632-entry
+     * EdgeGeometry_JobQueue ring, forcing spu_0001 into a stop-and-wait
+     * PortTrySync spin barrier every 43 jobs). Override with VENIDE_JQ_DESC_COUNT=0
+     * to keep the original count. */
+    uint32_t want_desc = 512u;
+    if (const char* e = std::getenv("VENIDE_JQ_DESC_COUNT"); e && *e) {
+        long v = std::strtol(e, nullptr, 10);
+        want_desc = (v >= 0 && v <= 1024) ? (uint32_t)v : 0u;
+    }
+    uint16_t ring_depth = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_jq_mu);
+        for (int i = 0; i < kVenideMaxJq; i++) {
+            if (g_jq_slots[i].active && g_jq_slots[i].jq_ea == jq_ea) {
+                ring_depth = g_jq_slots[i].depth;
+                break;
+            }
+        }
+    }
+    if (port_ea && want_desc > num_desc && size_desc > 0 && size_desc <= 512u &&
+        ring_depth >= want_desc) {
+        uint32_t bytes = ((want_desc * size_desc) + 0xFFFFu) & ~0xFFFFu;
+        ppu_context alloc_ctx{};
+        alloc_ctx.gpr[3] = bytes;
+        alloc_ctx.gpr[4] = 0x200u; /* SYS_MEMORY_PAGE_SIZE_64K */
+        alloc_ctx.gpr[5] = port_ea + 0x70u;
+        if (sys_memory_allocate(&alloc_ctx) == 0) {
+            uint32_t new_buf = vm_read32(port_ea + 0x70u);
+            if (new_buf) {
+                std::printf("[venide/jq] expanded desc buffer %u -> %u (%u KiB @ 0x%08X)\n",
+                            num_desc, want_desc, bytes >> 10, new_buf);
+                desc_buf = new_buf;
+                num_desc = want_desc;
+            }
+        }
+    }
 
     std::printf("[venide/jq] PortInitWithDescBuf(port=0x%08X jq=0x%08X buf=0x%08X sz=%u num=%u)\n",
                 port_ea, jq_ea, desc_buf, size_desc, num_desc);

@@ -469,6 +469,8 @@ int main(int argc, char** argv)
     venide_set_default_env("SPU_FLOAT_RZ",                        "1");
     venide_set_default_env("SPU_MFC_LOOKUP_CACHE",                "1");
     venide_set_default_env("PS3RECOMP_SPU_LIVE_HOLDERS",          "1");
+    venide_set_default_env("PS3RECOMP_SPU_LIVE_STATS",            "0");
+    venide_set_default_env("PS3RECOMP_SPURS_WORKER_WAKE",         "1");
     venide_set_default_env("PS3RECOMP_PPU_RESV_OPEN_COUNT",       "1");
     venide_set_default_env("PS3RECOMP_USLEEP_SPIN_US",            "64");
     venide_set_default_env("PS3RECOMP_GCM_FLIP_PACING",           "adaptive");

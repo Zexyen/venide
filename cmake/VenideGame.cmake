@@ -109,6 +109,24 @@ function(venide_add_game_target)
                     check_c_compiler_flag("-mavx2 -mfma" VENIDE_HAS_AVX2_FMA)
                     if(VENIDE_HAS_AVX2_FMA)
                         list(APPEND VENIDE_SPU_OPT_FLAGS "-mavx2" "-mfma" "-DSPU_USE_TLS_RZ" "-DSPU_FLOAT_RZ_ALWAYS")
+                        option(VENIDE_SPU_AVX512 "Enable AVX-512VL+VBMI SIMD for lifted SPU code when supported by host CPU" ON)
+                        if(VENIDE_SPU_AVX512 AND NOT CMAKE_CROSSCOMPILING)
+                            include(CheckCSourceRuns)
+                            set(_venide_saved_req_flags "${CMAKE_REQUIRED_FLAGS}")
+                            set(CMAKE_REQUIRED_FLAGS "-mavx512f -mavx512vl -mavx512bw -mavx512dq -mavx512vbmi")
+                            check_c_source_runs("
+                                #include <immintrin.h>
+                                int main(void) {
+                                    __m128i a = _mm_set1_epi8(1), b = _mm_set1_epi8(2), i = _mm_set1_epi8(16);
+                                    __m128i r = _mm_permutex2var_epi8(a, i, b);
+                                    return _mm_cvtsi128_si32(r) == 0x02020202 ? 0 : 1;
+                                }
+                            " VENIDE_HAS_AVX512_VBMI)
+                            set(CMAKE_REQUIRED_FLAGS "${_venide_saved_req_flags}")
+                            if(VENIDE_HAS_AVX512_VBMI)
+                                list(APPEND VENIDE_SPU_OPT_FLAGS "-mavx512f" "-mavx512vl" "-mavx512bw" "-mavx512dq" "-mavx512vbmi")
+                            endif()
+                        endif()
                     endif()
                 endif()
             endif()
