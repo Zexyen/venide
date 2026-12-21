@@ -60,6 +60,54 @@
           "help": "Open the game in borderless fullscreen instead of a desktop window (PS3RECOMP_FULLSCREEN)."
         },
         {
+          "key": "fps_limit",
+          "label": "Frame rate limit",
+          "kind": "choice",
+          "values": [
+            "native",
+            "30",
+            "60",
+            "90",
+            "120",
+            "144",
+            "165",
+            "240",
+            "unlimited"
+          ],
+          "labels": [
+            "Native (30 / 60 FPS)",
+            "30 FPS",
+            "60 FPS",
+            "90 FPS",
+            "120 FPS",
+            "144 FPS",
+            "165 FPS",
+            "240 FPS",
+            "Unlimited"
+          ],
+          "default": "60",
+          "help": "Target frame rate cap (VENIDE_FPS_LIMIT). Any custom integer FPS is also supported via VENIDE_FPS_LIMIT=<N>."
+        },
+        {
+          "key": "vsync",
+          "label": "VSync",
+          "kind": "choice",
+          "values": [
+            "mailbox",
+            "on",
+            "adaptive",
+            "off"
+          ],
+          "labels": [
+            "Mailbox (Fast / Uncapped)",
+            "On (FIFO)",
+            "Adaptive (FIFO Relaxed)",
+            "Off (Immediate / VRR)"
+          ],
+          "default": "mailbox",
+          "help": "Swapchain presentation mode (VENIDE_VSYNC / PS3RECOMP_VK_PRESENT_MODE). Mailbox avoids tearing without locking above-refresh frame rates."
+        },
+        {
           "key": "flip_pacing",
           "label": "Flip pacing",
           "kind": "choice",

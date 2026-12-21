@@ -200,6 +200,7 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
             "--hle-stubs", str(imports_json),
             "--chunks", str(args.chunks),
             "--resv-open-count",
+            "--weak",
             "--output", str(rdir),
         ]
         if binfo.get("code_end"):

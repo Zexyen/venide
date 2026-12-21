@@ -155,6 +155,10 @@ void apply_settings_to_env(const std::map<std::string, std::string>& s)
     }
     if (auto* fs_val = get("fullscreen"); fs_val && is_on(*fs_val))
         set_env_default("PS3RECOMP_FULLSCREEN", "1");
+    if (auto* lim = get("fps_limit"); lim && !lim->empty())
+        set_env_default("VENIDE_FPS_LIMIT", lim->c_str());
+    if (auto* vs = get("vsync"); vs && !vs->empty())
+        set_env_default("VENIDE_VSYNC", vs->c_str());
     if (auto* fp = get("flip_pacing"))
         set_env_default("PS3RECOMP_GCM_FLIP_PACING", is_on(*fp) ? "adaptive" : "0");
     if (auto* gs = get("guest_shaders"))

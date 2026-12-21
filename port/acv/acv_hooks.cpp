@@ -30,6 +30,37 @@
  *        +max_yaw] when max_yaw > 0) and dpitch_rad directly to *(this + 0x1C)
  *        (clamped to [min_pitch, max_pitch]), pausing AcMoveController yaw
  *        consumption while sniper mode is active.
+ *
+ * Arbitrary frame-rate support & framerate-coupled logic decoupling for
+ * ACV BLUS30516 Update 01.03 (Dantelion2):
+ *
+ *  1. DLDefaultFlipController_Ps3Gcm::Initialize (0x0117AF74) &
+ *     DLDefaultFlipController_Ps3Gcm::SetFlipMode (0x0117AE68):
+ *     ACV caps 3D gameplay to 30 FPS by writing AppDrawDevice+0x96C = 2 (and 1
+ *     for 60 FPS menus). Dantelion2's flip controller already implements an
+ *     unlocked mode (mode = 5: vblank_interval = 0, cellGcmSetFlipMode(3)
+ *     HSYNC_WITH_NOISE), where WaitVBlank (0x011EBE10) returns immediately.
+ *     When VENIDE_FPS_LIMIT is set to anything other than "native", these
+ *     virtual hooks force mode = 5 so the host pacer (cellGcmSys + Vulkan/D3D12)
+ *     controls the frame rate cleanly (30, 60, 90, 120, 144, 240, custom N, or
+ *     uncapped).
+ *
+ *  2. WorldImpl::Update (0x00A54778, virtual):
+ *     - Clamps incoming dt (fpr[1]) to [1e-4f, 0.1f] to prevent 1/dt NaN/Inf
+ *       on sub-millisecond frames at very high FPS.
+ *     - Dynamically updates three exclusive BLUS30516 01.03 constant-pool slots
+ *       each frame so coupled math matches original 30 Hz physics at any FPS:
+ *         * 0x01BD378C (func_00A8E500 positive over-speed decay 0.01f) ->
+ *           1.0f - powf(0.99f, dt * 30.0f)
+ *         * 0x01BD3794 (func_00A8E500 negative over-speed decay 0.03f) ->
+ *           1.0f - powf(0.97f, dt * 30.0f)
+ *         * 0x01BE59A4 (func_00D713A8 angular lean integrator 1/60.0f) ->
+ *           dt * 0.5f  (equals 1/60.0f at 30 Hz; cancels 1/dt scaling)
+ *
+ *  3. func_00D81750 (virtual):
+ *     Scales its 5-frame App->frame_count (+0x4) grace window proportionally
+ *     with frame rate so the window remains ~166.7 ms instead of shrinking at
+ *     high FPS.
  */
 #include "venide_game_info.h"
 #include "venide_input.h"
@@ -43,13 +74,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
 
 extern "C" {
 extern uint8_t* vm_base;
 typedef void (*ppu_fn)(ppu_context*);
-void ppu_register_function(uint64_t addr, ppu_fn fn);
+void     ppu_register_function(uint64_t addr, ppu_fn fn);
+uint64_t cellGcmGetFlipPeriodNs(void);
 }
 
 namespace {
@@ -380,7 +414,207 @@ static void hook_snipe_cam_update(ppu_context* ctx)
     }
 }
 
-} // namespace
+/* Verified ACV BLUS30516 Update 01.03 FPS & logic-decoupling guest addresses */
+constexpr uint32_t kAcvFlipCtrlVtable     = 0x01B7CCD0u;
+constexpr uint32_t kAcvFlipSetModeOpd     = 0x01CD9128u;
+constexpr uint32_t kAcvFlipInitAddr       = 0x0117AF74u;
+constexpr uint32_t kAcvFlipSetModeAddr    = 0x0117AE68u;
+constexpr uint32_t kAcvFlipWaitVBlankAddr = 0x011EBE10u;
+constexpr uint32_t kAcvWorldUpdateAddr    = 0x00A54778u;
+constexpr uint32_t kAcvFrameWindowAddr    = 0x00D81750u;
+
+/* Exclusive constant-pool slots (verified single-reader across all 100 TUs) */
+constexpr uint32_t kConstDecayUpEa        = 0x01BD378Cu; /* 0.01f -> 0x3C23D70A */
+constexpr uint32_t kConstDecayDnEa        = 0x01BD3794u; /* 0.03f -> 0x3CF5C28F */
+constexpr uint32_t kConstLeanStepDtEa     = 0x01BE59A4u; /* 1/60f -> 0x3C888889 */
+
+constexpr uint32_t kBitsDecayUpOrig       = 0x3C23D70Au;
+constexpr uint32_t kBitsDecayDnOrig       = 0x3CF5C28Fu;
+constexpr uint32_t kBitsLeanStepOrig      = 0x3C888889u;
+
+constexpr uint32_t kDantelionFlipUnlocked = 5u;
+
+bool g_acv_unlock_fps     = false;
+bool g_acv_decouple_logic = true;
+bool g_acv_patch_consts   = false;
+
+std::atomic<double> g_acv_smooth_dt{1.0 / 30.0};
+
+inline uint32_t float_to_bits(float v)
+{
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+bool env_wants_unlock_fps()
+{
+    const char* e = std::getenv("VENIDE_FPS_LIMIT");
+    if (!e || !*e) e = std::getenv("PS3RECOMP_FPS_LIMIT");
+    if (!e || !*e) return false;
+    if (!std::strcmp(e, "native") || !std::strcmp(e, "default")) return false;
+    if (!std::strcmp(e, "unlimited") || !std::strcmp(e, "uncapped") || !std::strcmp(e, "0"))
+        return true;
+    char* end = nullptr;
+    long v = std::strtol(e, &end, 10);
+    return (end && end != e && v > 0 && v <= 10000);
+}
+
+bool env_wants_decouple_logic()
+{
+    const char* e = std::getenv("VENIDE_DECOUPLE_LOGIC");
+    if (!e || !*e) return true;
+    return !(e[0] == '0' && e[1] == '\0') && std::strcmp(e, "off") != 0 &&
+           std::strcmp(e, "false") != 0;
+}
+
+bool verify_acv_0103_signatures()
+{
+    if (vm_read32(kAcvFlipCtrlVtable + 0x10u) != kAcvFlipSetModeOpd) return false;
+    if (vm_read32(kAcvFlipSetModeOpd) != kAcvFlipSetModeAddr) return false;
+    return true;
+}
+
+bool verify_acv_0103_const_pools()
+{
+    return vm_read32(kConstDecayUpEa)    == kBitsDecayUpOrig &&
+           vm_read32(kConstDecayDnEa)    == kBitsDecayDnOrig &&
+           vm_read32(kConstLeanStepDtEa) == kBitsLeanStepOrig;
+}
+
+void acv_hook_flip_set_mode(ppu_context* ctx)
+{
+    static int s_log_count = 0;
+    const uint32_t req = static_cast<uint32_t>(ctx->gpr[4]);
+    if (g_acv_unlock_fps && req != kDantelionFlipUnlocked) {
+        if (s_log_count < 8) {
+            std::fprintf(stderr,
+                "[acv/fps] DLDefaultFlipController::SetFlipMode(%u -> %u unlocked)\n",
+                req, kDantelionFlipUnlocked);
+            s_log_count++;
+        }
+        ctx->gpr[4] = kDantelionFlipUnlocked;
+    }
+    func_0117AE68(ctx);
+}
+
+void acv_hook_flip_init(ppu_context* ctx)
+{
+    const uint64_t self_ea = ctx->gpr[3];
+    func_0117AF74(ctx);
+    if (g_acv_unlock_fps && ctx->gpr[3] != 0) {
+        const uint64_t saved_ret = ctx->gpr[3];
+        const uint64_t saved_lr  = ctx->lr;
+        const uint64_t saved_r2  = ctx->gpr[2];
+        ctx->gpr[3] = self_ea;
+        ctx->gpr[4] = kDantelionFlipUnlocked;
+        func_0117AE68(ctx);
+        ctx->gpr[3] = saved_ret;
+        ctx->lr     = saved_lr;
+        ctx->gpr[2] = saved_r2;
+        std::fprintf(stderr,
+            "[acv/fps] DLDefaultFlipController initialized in unlocked mode (5)\n");
+    }
+}
+
+void acv_hook_wait_vblank(ppu_context* ctx)
+{
+    if (!g_acv_unlock_fps) {
+        func_011EBE10(ctx);
+        return;
+    }
+
+    /* In unlocked mode (mode = 5), WaitVBlank returns immediately and ACV's
+     * SPU GCM ring does not stall on cellGcmGetFlipStatus(). Enforce any
+     * configured arbitrary FPS cap right here using a steady_clock hybrid
+     * sleep+spin deadline so 60/90/120/144/240/custom FPS hit exact cadence,
+     * while period == 0 (unlimited) returns immediately. */
+    const uint64_t period_ns = cellGcmGetFlipPeriodNs();
+    if (period_ns == 0) return;
+
+    using clock = std::chrono::steady_clock;
+    static thread_local bool s_init = false;
+    static thread_local clock::time_point s_next{};
+
+    const auto period = std::chrono::nanoseconds(period_ns);
+    const auto now    = clock::now();
+    if (!s_init) {
+        s_next = now + period;
+        s_init = true;
+        return;
+    }
+
+    if (now < s_next) {
+        const auto spin_margin = std::chrono::microseconds(250);
+        if (s_next - now > spin_margin) {
+            std::this_thread::sleep_until(s_next - spin_margin);
+        }
+        while (clock::now() < s_next) {
+            std::this_thread::yield();
+        }
+        s_next += period;
+    } else if (now - s_next > period * 2) {
+        /* Re-anchor after stalls/loading screens so we never burst-catch-up. */
+        s_next = now + period;
+    } else {
+        s_next += period;
+    }
+}
+
+void acv_hook_world_update(ppu_context* ctx)
+{
+    float dt = static_cast<float>(ctx->fpr[1]);
+    if (!(dt > 0.0f) || dt < 1e-4f) dt = 1e-4f;
+    if (dt > 0.1f) dt = 0.1f;
+    ctx->fpr[1] = static_cast<double>(dt);
+
+    /* Smooth dt for integer frame-window scaling (avoids single-frame spikes). */
+    double prev = g_acv_smooth_dt.load(std::memory_order_relaxed);
+    double next = prev * 0.9 + static_cast<double>(dt) * 0.1;
+    if (next < 1e-4) next = 1e-4;
+    if (next > 0.1)  next = 0.1;
+    g_acv_smooth_dt.store(next, std::memory_order_relaxed);
+
+    if (g_acv_decouple_logic && g_acv_patch_consts) {
+        const float steps30 = dt * 30.0f;
+        const float damp_up = 1.0f - std::pow(0.99f, steps30);
+        const float damp_dn = 1.0f - std::pow(0.97f, steps30);
+        const float lean_dt = dt * 0.5f;
+        vm_write32(kConstDecayUpEa,    float_to_bits(damp_up));
+        vm_write32(kConstDecayDnEa,    float_to_bits(damp_dn));
+        vm_write32(kConstLeanStepDtEa, float_to_bits(lean_dt));
+    }
+
+    func_00A54778(ctx);
+}
+
+void acv_hook_frame_window_00D81750(ppu_context* ctx)
+{
+    const uint32_t self_ea  = static_cast<uint32_t>(ctx->gpr[3]);
+    const uint64_t saved_lr = ctx->lr;
+    const uint64_t saved_r2 = ctx->gpr[2];
+
+    func_00227FB0(ctx);
+    const uint32_t app_ea = static_cast<uint32_t>(ctx->gpr[3]);
+    ctx->lr     = saved_lr;
+    ctx->gpr[2] = saved_r2;
+
+    const int32_t cur_frame   = static_cast<int32_t>(vm_read32(app_ea + 0x4u));
+    const int32_t saved_frame = static_cast<int32_t>(vm_read32(self_ea + 0x19Cu));
+
+    int32_t window = 5;
+    if (g_acv_decouple_logic) {
+        const double smooth_dt = g_acv_smooth_dt.load(std::memory_order_relaxed);
+        long scaled = std::lround(5.0 / (30.0 * smooth_dt));
+        if (scaled < 5)   scaled = 5;
+        if (scaled > 500) scaled = 500;
+        window = static_cast<int32_t>(scaled);
+    }
+
+    ctx->gpr[3] = ((cur_frame - window) > saved_frame) ? 0 : 1;
+}
+
+}  // namespace
 
 static void acv_register_hooks(void)
 {
@@ -417,6 +651,30 @@ static void acv_register_hooks(void)
     } else {
         std::printf("[acv] BLUS30516 hooks registered (native mouse camera skipped: binary is not Update 01.03)\n");
     }
+
+    g_acv_unlock_fps     = env_wants_unlock_fps();
+    g_acv_decouple_logic = env_wants_decouple_logic();
+
+    if (!verify_acv_0103_signatures()) {
+        std::fprintf(stderr,
+            "[acv] non-01.03 ELF layout detected; skipping 01.03 FPS/decoupling hooks\n");
+        return;
+    }
+
+    g_acv_patch_consts = verify_acv_0103_const_pools();
+
+    ppu_register_function(kAcvFlipInitAddr,       acv_hook_flip_init);
+    ppu_register_function(kAcvFlipSetModeAddr,    acv_hook_flip_set_mode);
+    ppu_register_function(kAcvFlipWaitVBlankAddr, acv_hook_wait_vblank);
+    ppu_register_function(kAcvWorldUpdateAddr,    acv_hook_world_update);
+    ppu_register_function(kAcvFrameWindowAddr,    acv_hook_frame_window_00D81750);
+
+    const char* lim = std::getenv("VENIDE_FPS_LIMIT");
+    std::printf("[acv] BLUS30516 01.03 FPS hooks registered (fps=%s, unlock=%s, decouple=%s, const_patch=%s)\n",
+                (lim && *lim) ? lim : "native",
+                g_acv_unlock_fps ? "on" : "off",
+                g_acv_decouple_logic ? "on" : "off",
+                g_acv_patch_consts ? "ok" : "skipped");
 }
 
 static void acv_load_prx_modules(void)

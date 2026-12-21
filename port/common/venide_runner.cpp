@@ -69,6 +69,7 @@ uint64_t ppu_guest_call(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
 
 void     cellGcmTickVBlank(void);
 void     cellGcmTickFlip(void);
+uint64_t cellGcmGetFlipPeriodNs(void);
 int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);
 void     cellGcm_fifo_kick_wait(unsigned ms);
@@ -168,8 +169,14 @@ static DWORD WINAPI frame_clock(LPVOID)
     }
     g_rsx_ready_cv.notify_all();
 
-    unsigned  last_flip = 0;
-    ULONGLONG next_tick = GetTickCount64();
+    unsigned last_flip = 0;
+    const auto vblank_origin = std::chrono::steady_clock::now();
+    uint64_t vblank_idx = 0;
+    auto next_vblank_ns = [&]() -> uint64_t {
+        /* Exact rational 60.000 Hz VBlank schedule (zero long-term drift,
+         * fixing the old 16 ms / 62.5 Hz GetTickCount64() quantization). */
+        return (vblank_idx * 1000000000ULL) / 60ULL;
+    };
     const bool perf_on = []() {
         const char* e = getenv("VENIDE_PERF");
         return e && *e && *e != '0';
@@ -180,16 +187,19 @@ static DWORD WINAPI frame_clock(LPVOID)
     uint64_t perf_jq0 = 0, perf_jqus0 = 0;
 
     for (;;) {
+        const uint64_t flip_period_ns = cellGcmGetFlipPeriodNs();
+        const uint32_t wait_cap_ms = (flip_period_ns == 0 || flip_period_ns < 10000000ULL) ? 1u : 4u;
         auto w0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-        cellGcm_fifo_kick_wait(4);
+        cellGcm_fifo_kick_wait(wait_cap_ms);
         if (perf_on) {
             perf_wait_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - w0).count();
         }
-        ULONGLONG now = GetTickCount64();
+        const uint64_t now_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - vblank_origin).count();
 
         int fired = 0;
-        while ((long long)(now - next_tick) >= 0 && fired < 240) {
+        while (now_ns >= next_vblank_ns() && fired < 240) {
             cellGcmTickVBlank();
             cellGcmTickFlip();
             if (rsx_ok && cellGcm_take_flip_pending()) {
@@ -209,10 +219,12 @@ static DWORD WINAPI frame_clock(LPVOID)
                         std::chrono::steady_clock::now() - f0).count();
                 }
             }
-            next_tick += 16;
+            vblank_idx++;
             fired++;
         }
-        if (fired >= 240) next_tick = now;
+        if (fired >= 240) {
+            vblank_idx = (now_ns * 60ULL) / 1000000000ULL + 1ULL;
+        }
         if (auto poll = port_extension()->frame_poll) poll();
 
         if (rsx_ok) {
@@ -224,6 +236,10 @@ static DWORD WINAPI frame_clock(LPVOID)
                         std::chrono::steady_clock::now() - f0).count();
                 }
             }
+            /* Poll adaptive flip completion outside the 60 Hz VBlank loop so
+             * arbitrary frame rates (>60 FPS or uncapped) complete immediately
+             * once the frame period elapses. */
+            cellGcmTickFlip();
 
             if (rsx_backend_pump() != 0) {
                 rsx_ok = 0;
@@ -455,6 +471,46 @@ int main(int argc, char** argv)
     venide_set_default_env("PS3RECOMP_GCM_FLIP_PACING",           "adaptive");
     venide_set_default_env("PS3_VERBOSE",                         "0");
     venide_set_default_env("GCM_HANDLER_THREAD",                  "1");
+    /* Frame-rate limit & VSync wiring:
+     * VENIDE_FPS_LIMIT = native | 30 | 60 | 90 | 120 | 144 | 165 | 240 | <N> | unlimited (0)
+     * VENIDE_VSYNC     = on (fifo) | mailbox | off (immediate) | adaptive (fifo_relaxed)
+     * When running above 60 FPS or uncapped with VENIDE_VSYNC unset, prefer
+     * MAILBOX on Vulkan (tear-free, unthrottled) and D3D12_VSYNC=0 on D3D12 so
+     * a 60 Hz monitor does not silently clamp the unlocked frame rate. */
+    {
+        const char* vs_env = getenv("VENIDE_VSYNC");
+        if (vs_env && *vs_env) {
+            if (!strcmp(vs_env, "off") || !strcmp(vs_env, "0") || !strcmp(vs_env, "immediate")) {
+                venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "immediate");
+                venide_set_default_env("D3D12_VSYNC", "0");
+            } else if (!strcmp(vs_env, "mailbox") || !strcmp(vs_env, "fast")) {
+                venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "mailbox");
+                venide_set_default_env("D3D12_VSYNC", "0");
+            } else if (!strcmp(vs_env, "adaptive") || !strcmp(vs_env, "fifo_relaxed")) {
+                venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "fifo_relaxed");
+            } else {
+                venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "fifo");
+            }
+        }
+        const char* fps_env = getenv("VENIDE_FPS_LIMIT");
+        if (fps_env && *fps_env) {
+            if (!strcmp(fps_env, "unlimited") || !strcmp(fps_env, "uncapped") || !strcmp(fps_env, "0")) {
+                venide_set_default_env("PS3RECOMP_FPS_LIMIT", "0");
+                venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "mailbox");
+                venide_set_default_env("D3D12_VSYNC", "0");
+            } else if (strcmp(fps_env, "native") != 0 && strcmp(fps_env, "default") != 0) {
+                char* end = nullptr;
+                long v = strtol(fps_env, &end, 10);
+                if (end && end != fps_env && v > 0 && v <= 10000) {
+                    venide_set_default_env("PS3RECOMP_FPS_LIMIT", fps_env);
+                    if (v > 60) {
+                        venide_set_default_env("PS3RECOMP_VK_PRESENT_MODE", "mailbox");
+                        venide_set_default_env("D3D12_VSYNC", "0");
+                    }
+                }
+            }
+        }
+    }
     venide_detect_dev_flash();
     venide_input_init();
 
