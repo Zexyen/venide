@@ -172,12 +172,27 @@ class Validation(unittest.TestCase):
         ok("fullscreen", "on")
         ok("audio_buffer_ms", "40")
         ok("button_prompts", "playstation")
+        ok("mouse_look", "on")
+        ok("mouse_capture", "click")
+        ok("mouse_capture", "always")
+        ok("mouse_sensitivity", "125")
+        ok("mouse_invert_y", "on")
+        ok("mouse_invert_x", "off")
+        ok("bind_move_up", "W")
+        ok("bind_r2", "MOUSE_LEFT")
+        ok("bind_l2", "MOUSE_RIGHT")
+        ok("bind_r3", "WHEEL_UP")
+        ok("bind_cam_up", "NONE")
         ok("resolution", None)
         self.bad("resolution", "480p")
         self.bad("resolution", 720)
         self.bad("audio_buffer_ms", "15")
         self.bad("audio_buffer_ms", "130")
         self.bad("audio_buffer_ms", "\u0664\u0660")
+        self.bad("mouse_capture", "bogus")
+        self.bad("mouse_sensitivity", "103")
+        self.bad("mouse_sensitivity", "250")
+        self.bad("bind_move_up", "NOT_A_KEY")
         self.bad("nonsense", "1")
         self.bad(None, "1")
         self.bad("fullscreen", "on\noff")
@@ -189,10 +204,16 @@ class Validation(unittest.TestCase):
         titles = [t["title"] for t in self.catalog["tabs"]]
         self.assertEqual(titles, ["DISPLAY", "GRAPHICS", "AUDIO", "CONTROLS", "SYSTEM"])
         rows = affogato.catalog_rows(self.catalog, platform="linux")
+        valid_keys = set(self.catalog.get("key_names", {}).values())
         for row in rows.values():
             if row["kind"] == "choice":
                 self.assertIn(row["default"], row["values"], row["key"])
                 self.assertEqual(len(row["values"]), len(row["labels"]), row["key"])
+            if row["kind"] == "key":
+                self.assertTrue(
+                    row["default"] == "NONE" or row["default"] in valid_keys,
+                    (row["key"], row["default"]),
+                )
             self.assertNotRegex(json.dumps(row), r"Deimos|Phobos|Layered|PS2|SLUS")
 
         with open(os.path.join(affogato.REPO, "recomplauncher.json"), encoding="utf-8") as h:

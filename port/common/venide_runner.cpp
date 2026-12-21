@@ -12,6 +12,7 @@
 #include "port_extension.h"
 #include "venide_game_info.h"
 #include "venide_hle.h"
+#include "venide_input.h"
 
 #include <atomic>
 #include <chrono>
@@ -158,6 +159,9 @@ static DWORD WINAPI frame_clock(LPVOID)
     int rsx_ok = (rsx_backend_init(win_w, win_h, title) == 0);
     fprintf(stderr, "[rsx] %s backend init (%ux%u) %s\n", RSX_BACKEND_NAME, win_w, win_h,
             rsx_ok ? "OK -- window open" : "FAILED");
+    if (rsx_ok) {
+        venide_input_attach_window(title);
+    }
     {
         std::lock_guard<std::mutex> lk(g_rsx_ready_mu);
         g_rsx_ready = true;
@@ -226,6 +230,7 @@ static DWORD WINAPI frame_clock(LPVOID)
                 ps3_host_quit("window closed");
                 continue;
             }
+            venide_input_frame_tick();
             const int fp = cellGcm_take_flip_pending();
             const unsigned fc = cellGcm_flip_request_count();
             if (fp || fc != last_flip) {
@@ -451,6 +456,7 @@ int main(int argc, char** argv)
     venide_set_default_env("PS3_VERBOSE",                         "0");
     venide_set_default_env("GCM_HANDLER_THREAD",                  "1");
     venide_detect_dev_flash();
+    venide_input_init();
 
 #ifdef _WIN32
 #pragma comment(lib, "winmm.lib")

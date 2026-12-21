@@ -13,6 +13,9 @@ static void acvd_register_hooks(void)
      *   - cellMsgDialogOpenErrorCode (0x3E22CB4B)
      *   - sys_net_abort_socket (0x8D1B77FB)
      *   - BLUS31194_DLC add-on mount & BLUS30516_00 save transfer
+     *   - Native mouse camera hooks (AcCameraAngleCtrl / AcMoveController /
+     *     SnipeCameraAngleCtrl, mirroring port/acv/acv_hooks.cpp) once
+     *     BLUS31194 Update 01.02 addresses are lifted.
      */
     std::printf("[acvd] BLUS31194 hooks registered\n");
 }

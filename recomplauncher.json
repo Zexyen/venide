@@ -312,9 +312,9 @@
     },
     {
       "id": "keyboard_pad",
-      "label": "Keyboard as Gamepad",
+      "label": "Keyboard & Mouse Controls",
       "group": "Controls",
-      "help": "Let keyboard keys drive cellPad port 0 when no controller is connected.",
+      "help": "Let keyboard and mouse input drive cellPad port 0 alongside any connected gamepad.",
       "choices": [
         {
           "label": "On",
@@ -331,6 +331,120 @@
       ],
       "defaults": {
         "keyboard_pad": "on"
+      }
+    },
+    {
+      "id": "mouse_look",
+      "label": "Mouse Camera Look",
+      "group": "Controls",
+      "help": "Directly rotate the in-game camera and AC heading with raw mouse movement.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "mouse_look": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "mouse_look": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_look": "on"
+      }
+    },
+    {
+      "id": "mouse_capture",
+      "label": "Mouse Lock Mode",
+      "group": "Controls",
+      "help": "How pointer capture works for mouse look (Click to Lock releases on F8, Esc, or Alt+Tab).",
+      "choices": [
+        {
+          "label": "Click to Lock",
+          "set": {
+            "mouse_capture": "click"
+          }
+        },
+        {
+          "label": "Auto-Lock on Focus",
+          "set": {
+            "mouse_capture": "always"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "mouse_capture": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_capture": "click"
+      }
+    },
+    {
+      "id": "mouse_sensitivity",
+      "label": "Mouse Sensitivity (%)",
+      "group": "Controls",
+      "help": "Camera turn sensitivity for native mouse look (100% is the baseline).",
+      "slider": {
+        "key": "mouse_sensitivity",
+        "min": 10,
+        "max": 200,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "mouse_sensitivity": "100"
+      }
+    },
+    {
+      "id": "mouse_invert_y",
+      "label": "Invert Mouse Y",
+      "group": "Controls",
+      "help": "Invert vertical mouse camera pitch.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mouse_invert_y": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mouse_invert_y": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_invert_y": "off"
+      }
+    },
+    {
+      "id": "mouse_invert_x",
+      "label": "Invert Mouse X",
+      "group": "Controls",
+      "help": "Invert horizontal mouse camera turn.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mouse_invert_x": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mouse_invert_x": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_invert_x": "off"
       }
     },
     {

@@ -173,6 +173,16 @@ void apply_settings_to_env(const std::map<std::string, std::string>& s)
     }
     if (auto* kb = get("keyboard_pad"); kb && !is_on(*kb))
         set_env_default("PAD_NO_KEYBOARD", "1");
+    if (auto* ml = get("mouse_look"))
+        set_env_default("VENIDE_MOUSE_LOOK", is_on(*ml) ? "1" : "0");
+    if (auto* mc = get("mouse_capture"); mc && !mc->empty())
+        set_env_default("VENIDE_MOUSE_CAPTURE", mc->c_str());
+    if (auto* ms = get("mouse_sensitivity"); ms && !ms->empty())
+        set_env_default("VENIDE_MOUSE_SENS", ms->c_str());
+    if (auto* ix = get("mouse_invert_x"))
+        set_env_default("VENIDE_MOUSE_INVERT_X", is_on(*ix) ? "1" : "0");
+    if (auto* iy = get("mouse_invert_y"))
+        set_env_default("VENIDE_MOUSE_INVERT_Y", is_on(*iy) ? "1" : "0");
 }
 
 bool is_valid_ppc64_elf(const fs::path& elf_path)
@@ -340,6 +350,7 @@ int main(int argc, char** argv)
 
     apply_settings_to_env(settings);
     if (!res_scale_arg.empty()) set_env_force("PS3RECOMP_RSX_RES_SCALE", res_scale_arg.c_str());
+    set_env_default("VENIDE_SETTINGS_FILE", (data_dir / "pc_settings.ini").string().c_str());
     if (!vfs_arg.empty()) set_env_force("PS3_VFS_ROOT", vfs_arg.c_str());
     if (!hdd0_arg.empty()) set_env_force("PS3_HDD0_ROOT", hdd0_arg.c_str());
     if (!std::getenv("PS3_GAMEDATA_ROOT")) {

@@ -5,6 +5,7 @@
  * precedence in ps3recomp's first-match-wins ctx table.
  */
 #include "venide_hle.h"
+#include "venide_input.h"
 
 #define PPU_NO_INLINE_LOADS
 #include "ppu_recomp.h"
@@ -44,6 +45,8 @@ int32_t cellSaveDataListLoad2(uint32_t version, void* setList, void* setBuf,
 int32_t cellSaveDataAutoLoad2(uint32_t version, const char* dirName, uint32_t errDialog,
                               void* setBuf, void* funcStat, void* funcFile,
                               uint32_t container, void* userdata);
+int32_t cellPadGetData(uint32_t port_no, void* data);
+int32_t cellKbGetData(uint32_t port_no, void* data);
 void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);
 int  spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
                                uint32_t job_ea, uint32_t job_desc_size);
@@ -1804,6 +1807,38 @@ static void hle_venide_jq_port2_sync(ppu_context* ctx)
     ctx->gpr[3] = 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * 10. Mouse & Keyboard input overrides (cellPadGetData + cellKbRead)
+ *
+ * Delegates physical gamepad polling, hotplug, rumble, and packet freshness
+ * to ps3recomp's cellPadGetData(), then merges Venide's configurable KB+M
+ * bindings and mouse-look right stick into port 0 when len > 0.
+ * Also implements cellKbRead (0xFF0A21B7, the PS3 SDK entry point for reading
+ * CellKbData) and flushes host USB HID key events into cellKb.
+ * ------------------------------------------------------------------------- */
+static void hle_venide_cellPadGetData(ppu_context* ctx)
+{
+    uint32_t port_no = (uint32_t)ctx->gpr[3];
+    uint32_t data_ea = (uint32_t)ctx->gpr[4];
+    int32_t rc = cellPadGetData(port_no, (void*)(uintptr_t)data_ea);
+    if (rc == 0 && port_no == 0 && data_ea && venide_input_is_enabled()) {
+        int32_t len = (int32_t)vm_read32(data_ea);
+        if (len > 0) {
+            venide_input_merge_pad(data_ea, len);
+        }
+    }
+    ctx->gpr[3] = (uint64_t)(int64_t)rc;
+}
+
+static void hle_venide_cellKbRead(ppu_context* ctx)
+{
+    venide_input_flush_kb();
+    uint32_t port_no = (uint32_t)ctx->gpr[3];
+    uint32_t data_ea = (uint32_t)ctx->gpr[4];
+    int32_t rc = cellKbGetData(port_no, (void*)(uintptr_t)data_ea);
+    ctx->gpr[3] = (uint64_t)(int64_t)rc;
+}
+
 extern "C" void venide_hle_register_common(void)
 {
     ps3_hle_register_ctx(0x15BAE46Bu, "_cellGcmInitBody",            hle_venide_cellGcmInitBody);
@@ -1890,6 +1925,10 @@ extern "C" void venide_hle_register_common(void)
     ps3_hle_register_ctx(0xC39173A4u, "_cellSpursJobQueuePort2CopyPushJobBody",              hle_venide_jq_copy_push_job);
     ps3_hle_register_ctx(0xB53436E7u, "_cellSpursJobQueuePort2PushJobListBody",              hle_venide_jq_push_job_list);
     ps3_hle_register_ctx(0xFACB3CEDu, "cellSpursJobQueuePort2Sync",                          hle_venide_jq_port2_sync);
+
+    /* Mouse & Keyboard input (cellPad merge + cellKbRead) */
+    ps3_hle_register_ctx(0x8B72CDA1u, "cellPadGetData",                                      hle_venide_cellPadGetData);
+    ps3_hle_register_ctx(0xFF0A21B7u, "cellKbRead",                                          hle_venide_cellKbRead);
 
     std::printf("[venide] shared HLE overrides registered\n");
 }

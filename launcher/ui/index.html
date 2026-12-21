@@ -291,6 +291,9 @@ button.hint:hover span{color:var(--text)}
   font:600 17px/1 var(--ui);letter-spacing:.05em;color:#77928b;
 }
 .srow.sel{background:linear-gradient(90deg,rgba(26,48,43,.92),rgba(19,35,32,.88));border-color:var(--line-bright);color:var(--teal)}
+.srow.listening{background:rgba(92,28,22,.65);border-color:var(--red-hi);color:#ffd2c8;box-shadow:0 0 12px var(--red-glow)}
+.srow .keycap{padding:3px 10px;border:1px solid var(--line);background:#0c1212;font:600 13px var(--mono);color:#d7e8e3;letter-spacing:.06em;min-width:88px;text-align:center}
+.srow.listening .keycap{border-color:var(--red-hi);color:#ffd2c8;background:rgba(40,12,10,.9)}
 .srow.sel .sq{background:var(--teal)}
 .srow.lock{opacity:.5;cursor:default}
 .srow .mod{width:6px;height:6px;background:var(--red-hi);margin-left:8px;flex:none}
@@ -570,6 +573,7 @@ function renderHints() {
 
 let S = null;
 let screen = "title", tab = 0, flashMsg = null, flashTimer = 0, lost = null, exited = false;
+let listeningKey = null, listeningArmed = false;
 const sel = {title: 0, setup: 0, build: 0, settings: 0};
 let focusGame = null;
 const dirty = {acv: false, acvd: false};
@@ -617,9 +621,17 @@ const allRows = () => S.catalog.tabs.flatMap(t => t.rows);
 const findRow = k => allRows().find(r => r.key === k && shownRow(r));
 const val = r => S.settings.values[r.key] ?? r.default;
 const isOn = v => ["on", "1", "true", "yes"].includes(v);
+const KEY_PRETTY = {
+  NONE: "Unbound", MOUSE_LEFT: "LMB", MOUSE_RIGHT: "RMB", MOUSE_MIDDLE: "MMB",
+  MOUSE_X1: "Mouse 4", MOUSE_X2: "Mouse 5", WHEEL_UP: "Wheel Up", WHEEL_DOWN: "Wheel Down",
+  LSHIFT: "L-Shift", RSHIFT: "R-Shift", LCTRL: "L-Ctrl", RCTRL: "R-Ctrl",
+  LALT: "L-Alt", RALT: "R-Alt", RETURN: "Enter", ESCAPE: "Esc", BACKSPACE: "Backspace",
+  SPACE: "Space", TAB: "Tab", UP: "Up", DOWN: "Down", LEFT: "Left", RIGHT: "Right",
+};
 function vlabel(r, v = val(r)) {
   if (r.kind === "choice") { const i = r.values.indexOf(v); return i < 0 ? v : (r.labels?.[i] ?? v); }
   if (r.kind === "slider") return `${v}${r.unit || ""}`;
+  if (r.kind === "key") return KEY_PRETTY[v] || v || "Unbound";
   return v || "None";
 }
 const tabs = () => S.catalog.tabs.map(t => ({...t, rows: t.rows.filter(r => shownRow(r) && r.kind !== "path")})).filter(t => t.rows.length);
@@ -863,17 +875,24 @@ function selRow() {
 function rowHTML(r, locked) {
   const v = val(r), changed = r.key in S.settings.values && S.settings.values[r.key] !== r.default;
   const arr = d => `<span class="arr" data-act="step" data-d="${d}" aria-hidden="true"><i class="tri ${d < 0 ? "l" : "r"}"></i></span>`;
-  let mid;
-  if (r.kind === "slider") {
-    const pct = Math.max(0, Math.min(100, ((+v - r.min) / (r.max - r.min)) * 100)) || 0;
-    mid = `<span class="sv"><span class="sbar"><i style="width:${pct.toFixed(1)}%"></i></span><span>${esc(v)}${esc(r.unit || "")}</span></span>`;
+  const listening = listeningKey === r.key;
+  let right;
+  if (r.kind === "key") {
+    right = `<span class="v" style="justify-content:flex-end"><span class="keycap">${esc(listening ? "PRESS KEY / MOUSE…" : vlabel(r))}</span></span>`;
   } else {
-    mid = `<span>${esc(vlabel(r))}</span>`;
+    let mid;
+    if (r.kind === "slider") {
+      const pct = Math.max(0, Math.min(100, ((+v - r.min) / (r.max - r.min)) * 100)) || 0;
+      mid = `<span class="sv"><span class="sbar"><i style="width:${pct.toFixed(1)}%"></i></span><span>${esc(v)}${esc(r.unit || "")}</span></span>`;
+    } else {
+      mid = `<span>${esc(vlabel(r))}</span>`;
+    }
+    right = `<span class="v">${arr(-1)}${mid}${arr(1)}</span>`;
   }
-  return `<button class="srow${locked ? " lock" : ""}" data-nav data-act="row" data-key="${esc(r.key)}" aria-disabled="${locked}" ` +
+  return `<button class="srow${locked ? " lock" : ""}${listening ? " listening" : ""}" data-nav data-act="row" data-key="${esc(r.key)}" aria-disabled="${locked}" ` +
     `aria-label="${esc(`${r.label}: ${vlabel(r)}`)}">` +
     `<span class="sq"></span><span>${esc(r.label)}</span>${changed ? '<span class="mod" title="Changed from default"></span>' : ""}` +
-    `<span class="v">${arr(-1)}${mid}${arr(1)}</span></button>`;
+    `${right}</button>`;
 }
 function renderSettings() {
   const ts = tabs(), t = curTab(), locked = S.settings.locked, ps = promptStyle(), st = HINT_STYLES[ps] || HINT_STYLES.playstation;
@@ -889,8 +908,13 @@ function renderSettings() {
   const r = selRow();
   let pv = '<span class="brk"></span>';
   if (r) {
+    const extra = r.kind === "key"
+      ? (listeningKey === r.key
+        ? " Press any key, mouse button, or scroll wheel. Esc cancels, Backspace unbinds."
+        : " Press Enter or click to rebind; Delete restores default.")
+      : "";
     pv += `<div class="prev-hd"><span class="sq"></span>${esc(r.label)}</div>` +
-      `<div class="prev-note">${esc(r.help || "")}</div><div class="pvs">` +
+      `<div class="prev-note">${esc((r.help || "") + extra)}</div><div class="pvs">` +
       `<div class="pv"><span>CURRENT</span><b>${esc(vlabel(r))}</b></div>` +
       `<div class="pv"><span>DEFAULT</span><b>${esc(vlabel(r, r.default))}</b></div></div>`;
   } else if (t) {
@@ -923,6 +947,7 @@ function move(d) {
   applySel(true);
 }
 function show(s) {
+  listeningKey = null; listeningArmed = false;
   if (!SCREENS.includes(s)) s = "title";
   screen = s;
   SCREENS.forEach(i => $("#" + i).classList.toggle("on", i === s));
@@ -936,6 +961,7 @@ function show(s) {
   applySel(true);
 }
 function switchTab(d) {
+  listeningKey = null; listeningArmed = false;
   const n = S ? tabs().length : 0;
   if (!n) return;
   tab = (tab + d + n) % n;
@@ -1017,7 +1043,15 @@ const ACT = {
   row(el) {
     if (S.settings.locked) return flash(LOCKED);
     const r = findRow(el.dataset.key);
-    if (r) stepRow(r.key, 1);
+    if (!r) return;
+    if (r.kind === "key") {
+      listeningKey = r.key;
+      listeningArmed = false;
+      setTimeout(() => { listeningArmed = true; }, 0);
+      render();
+      return;
+    }
+    stepRow(r.key, 1);
   },
   step(el) {
     const row = el.closest(".srow");
@@ -1060,6 +1094,16 @@ const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "
               Delete: "default", PageUp: "tabPrev", PageDown: "tabNext", q: "tabPrev", Q: "tabPrev", e: "tabNext", E: "tabNext"};
 addEventListener("keydown", e => {
   if (!S) return;
+  if (listeningKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    const k = listeningKey;
+    if (e.code === "Escape") { listeningKey = null; listeningArmed = false; render(); return; }
+    if (e.code === "Backspace") { listeningKey = null; listeningArmed = false; setValue(k, "NONE"); return; }
+    const mapped = S.catalog.key_names?.[e.code];
+    if (mapped) { listeningKey = null; listeningArmed = false; setValue(k, mapped); }
+    return;
+  }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.target.tagName === "INPUT") {
     if (e.key === "Enter") { e.preventDefault(); activate(e.target); }
@@ -1073,7 +1117,31 @@ addEventListener("keydown", e => {
   e.preventDefault();
   act(a);
 });
+addEventListener("mousedown", e => {
+  if (!listeningKey || !listeningArmed) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const code = "Mouse" + e.button;
+  const mapped = S?.catalog?.key_names?.[code];
+  const k = listeningKey;
+  listeningKey = null; listeningArmed = false;
+  if (mapped) setValue(k, mapped);
+  else render();
+}, true);
+addEventListener("wheel", e => {
+  if (!listeningKey || !listeningArmed || !e.deltaY) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const code = e.deltaY < 0 ? "WheelUp" : "WheelDown";
+  const mapped = S?.catalog?.key_names?.[code];
+  const k = listeningKey;
+  listeningKey = null; listeningArmed = false;
+  if (mapped) setValue(k, mapped);
+  else render();
+}, {capture: true, passive: false});
+addEventListener("contextmenu", e => { if (listeningKey) e.preventDefault(); });
 document.addEventListener("click", e => {
+  if (listeningKey) { e.preventDefault(); return; }
   const el = e.target.closest("[data-act]");
   if (!el || el.tagName === "INPUT") return;
   if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }

@@ -87,6 +87,7 @@ function(venide_add_game_target)
     add_executable(${VG_TARGET}
         "${CMAKE_SOURCE_DIR}/port/common/venide_runner.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_hle.cpp"
+        "${CMAKE_SOURCE_DIR}/port/common/venide_input.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/port_extension.cpp"
         ${VG_HOOK_SOURCES}
         ${PS3RECOMP_SCAFFOLD}
@@ -136,6 +137,16 @@ function(venide_add_game_target)
 
     if(WIN32)
         target_link_libraries(${VG_TARGET} PRIVATE dbghelp user32 gdi32 winmm)
+    elseif(NOT APPLE)
+        find_package(SDL2 QUIET)
+        if(SDL2_FOUND)
+            if(TARGET SDL2::SDL2)
+                target_link_libraries(${VG_TARGET} PRIVATE SDL2::SDL2)
+            else()
+                target_include_directories(${VG_TARGET} PRIVATE ${SDL2_INCLUDE_DIRS})
+                target_link_libraries(${VG_TARGET} PRIVATE ${SDL2_LIBRARIES})
+            endif()
+        endif()
     endif()
 
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
