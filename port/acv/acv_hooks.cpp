@@ -48,12 +48,14 @@
  *  2. WorldImpl::Update (0x00A54778, virtual):
  *     - Clamps incoming dt (fpr[1]) to [1e-4f, 0.1f] to prevent 1/dt NaN/Inf
  *       on sub-millisecond frames at very high FPS.
- *     - Dynamically updates three exclusive BLUS30516 01.03 constant-pool slots
+ *     - Dynamically updates four exclusive BLUS30516 01.03 constant-pool slots
  *       each frame so coupled math matches original 30 Hz physics at any FPS:
  *         * 0x01BD378C (func_00A8E500 positive over-speed decay 0.01f) ->
  *           1.0f - powf(0.99f, dt * 30.0f)
  *         * 0x01BD3794 (func_00A8E500 negative over-speed decay 0.03f) ->
  *           1.0f - powf(0.97f, dt * 30.0f)
+ *         * 0x01BD7020 (func_00B34A40/C60/F00 per-frame decay 0.80f) ->
+ *           powf(0.80f, dt * 30.0f)
  *         * 0x01BE59A4 (func_00D713A8 angular lean integrator 1/60.0f) ->
  *           dt * 0.5f  (equals 1/60.0f at 30 Hz; cancels 1/dt scaling)
  *
@@ -423,13 +425,15 @@ constexpr uint32_t kAcvFlipWaitVBlankAddr = 0x011EBE10u;
 constexpr uint32_t kAcvWorldUpdateAddr    = 0x00A54778u;
 constexpr uint32_t kAcvFrameWindowAddr    = 0x00D81750u;
 
-/* Exclusive constant-pool slots (verified single-reader across all 100 TUs) */
-constexpr uint32_t kConstDecayUpEa        = 0x01BD378Cu; /* 0.01f -> 0x3C23D70A */
-constexpr uint32_t kConstDecayDnEa        = 0x01BD3794u; /* 0.03f -> 0x3CF5C28F */
-constexpr uint32_t kConstLeanStepDtEa     = 0x01BE59A4u; /* 1/60f -> 0x3C888889 */
+/* Exclusive constant-pool slots (verified single-purpose across all 100 TUs) */
+constexpr uint32_t kConstDecayUpEa        = 0x01BD378Cu; /* 0.01f -> 0x3C23D70A (func_00A8E500) */
+constexpr uint32_t kConstDecayDnEa        = 0x01BD3794u; /* 0.03f -> 0x3CF5C28F (func_00A8E500) */
+constexpr uint32_t kConstDecay08Ea        = 0x01BD7020u; /* 0.80f -> 0x3F4CCCCD (func_00B34A40/C60/F00) */
+constexpr uint32_t kConstLeanStepDtEa     = 0x01BE59A4u; /* 1/60f -> 0x3C888889 (func_00D713A8) */
 
 constexpr uint32_t kBitsDecayUpOrig       = 0x3C23D70Au;
 constexpr uint32_t kBitsDecayDnOrig       = 0x3CF5C28Fu;
+constexpr uint32_t kBitsDecay08Orig       = 0x3F4CCCCDu;
 constexpr uint32_t kBitsLeanStepOrig      = 0x3C888889u;
 
 constexpr uint32_t kDantelionFlipUnlocked = 5u;
@@ -479,6 +483,7 @@ bool verify_acv_0103_const_pools()
 {
     return vm_read32(kConstDecayUpEa)    == kBitsDecayUpOrig &&
            vm_read32(kConstDecayDnEa)    == kBitsDecayDnOrig &&
+           vm_read32(kConstDecay08Ea)    == kBitsDecay08Orig &&
            vm_read32(kConstLeanStepDtEa) == kBitsLeanStepOrig;
 }
 
@@ -579,10 +584,43 @@ void acv_hook_world_update(ppu_context* ctx)
         const float steps30 = dt * 30.0f;
         const float damp_up = 1.0f - std::pow(0.99f, steps30);
         const float damp_dn = 1.0f - std::pow(0.97f, steps30);
+        const float damp_08 = std::pow(0.80f, steps30);
         const float lean_dt = dt * 0.5f;
         vm_write32(kConstDecayUpEa,    float_to_bits(damp_up));
         vm_write32(kConstDecayDnEa,    float_to_bits(damp_dn));
+        vm_write32(kConstDecay08Ea,    float_to_bits(damp_08));
         vm_write32(kConstLeanStepDtEa, float_to_bits(lean_dt));
+    }
+
+    static int s_perf = -1;
+    if (s_perf < 0) {
+        const char* e = std::getenv("VENIDE_PERF");
+        s_perf = (e && *e && *e != '0') ? 1 : 0;
+    }
+    if (s_perf) {
+        using clock = std::chrono::steady_clock;
+        static auto s_t0 = clock::now();
+        static uint64_t s_ticks = 0;
+        static double s_dt_sum = 0.0;
+        static float s_dt_min = 1e9f, s_dt_max = 0.0f;
+        s_ticks++;
+        s_dt_sum += dt;
+        if (dt < s_dt_min) s_dt_min = dt;
+        if (dt > s_dt_max) s_dt_max = dt;
+        auto now = clock::now();
+        double el = std::chrono::duration<double>(now - s_t0).count();
+        if (el >= 5.0) {
+            std::fprintf(stderr,
+                "[acv/world] %.1fs: ticks=%llu (%.1f Hz) dt_ms=[min=%.2f avg=%.2f max=%.2f] sim_time=%.2fs\n",
+                el, (unsigned long long)s_ticks, s_ticks / el,
+                s_dt_min * 1000.0f, (s_dt_sum / (double)s_ticks) * 1000.0, s_dt_max * 1000.0f,
+                s_dt_sum);
+            s_t0 = now;
+            s_ticks = 0;
+            s_dt_sum = 0.0;
+            s_dt_min = 1e9f;
+            s_dt_max = 0.0f;
+        }
     }
 
     func_00A54778(ctx);

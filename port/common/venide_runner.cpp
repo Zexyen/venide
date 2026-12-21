@@ -151,6 +151,9 @@ static uint32_t venide_env_dim(const char* name, uint32_t fallback, uint32_t min
 
 static DWORD WINAPI frame_clock(LPVOID)
 {
+#ifdef __linux__
+    pthread_setname_np(pthread_self(), "rsx-fifo");
+#endif
     const VenideGameInfo* game = venide_game_info();
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = (game && game->title) ? game->title : "Venide";

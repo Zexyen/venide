@@ -1616,6 +1616,13 @@ static bool venide_jq_any_pending(int nslots)
 
 static void venide_jq_worker_loop(uint32_t worker_id)
 {
+#ifdef __linux__
+    {
+        char tname[16];
+        std::snprintf(tname, sizeof tname, "jq-w%u", worker_id);
+        pthread_setname_np(pthread_self(), tname);
+    }
+#endif
     spurs_job_set_spu_num(worker_id);
     /* Dedicated SPU-only worker thread: pin MXCSR to RZ+FTZ+DAZ once so
      * spu_run_with_halt skips stmxcsr/ldmxcsr on every Edge Geometry job. */
