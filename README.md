@@ -1,6 +1,6 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # VENIDE
+
+<p align="center"><img src="docs/brand/patch/venide-patch-512.png" alt="Nest Program: VENIDE mission patch" width="256"></p>
 
 <p>
   <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
@@ -32,6 +32,7 @@ Full binary, import, syscall, and SPU comparison: [docs/FINDINGS.md](docs/FINDIN
 ## Layout
 
 ```text
+assets/               Application icon (`icon.svg`, `icon.png`, `icon.ico`)
 engine/               sp00nznet/ps3recomp submodule (runtime, lifters, RSX/SPU)
 launcher/             Affogato Launcher (affogato.py, settings.json, ui/, tests)
 cmake/
@@ -49,6 +50,7 @@ scripts/
   build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
 docs/
   FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
+  brand/              Nest Program VENIDE icon set and mission patch
 recomplauncher.json   RecompLauncher / NEST manifest
 ```
 

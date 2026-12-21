@@ -84,12 +84,18 @@ function(venide_add_game_target)
         endif()
     endif()
 
+    set(VG_PLATFORM_SOURCES "")
+    if(WIN32)
+        list(APPEND VG_PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/port/venide.rc")
+    endif()
+
     add_executable(${VG_TARGET}
         "${CMAKE_SOURCE_DIR}/port/common/venide_runner.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_hle.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_input.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/port_extension.cpp"
         ${VG_HOOK_SOURCES}
+        ${VG_PLATFORM_SOURCES}
         ${PS3RECOMP_SCAFFOLD}
         ${HLE_NID_TABLE}
         ${RECOMP_SOURCES}

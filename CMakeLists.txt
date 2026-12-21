@@ -54,8 +54,14 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/VenideGame.cmake")
 # ---------------------------------------------------------------------------
 # Unified launcher (`venide`)
 # ---------------------------------------------------------------------------
-add_executable(venide
+set(VENIDE_LAUNCHER_SOURCES
     port/launcher/venide_main.cpp
+)
+if(WIN32)
+    list(APPEND VENIDE_LAUNCHER_SOURCES port/venide.rc)
+endif()
+add_executable(venide
+    ${VENIDE_LAUNCHER_SOURCES}
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(venide PRIVATE -Wall -Wextra -Wno-unused-parameter)
