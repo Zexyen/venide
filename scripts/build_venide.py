@@ -239,10 +239,24 @@ def step_run(game_id: str, args: argparse.Namespace) -> None:
         save_root = ROOT / "games" / "save"
         save_root.mkdir(parents=True, exist_ok=True)
         env["PS3_GAMEDATA_ROOT"] = str(save_root)
+    if "PS3_DEV_FLASH" not in env:
+        flash_candidates = []
+        if "PS3_HDD0_ROOT" in env:
+            flash_candidates.append(Path(env["PS3_HDD0_ROOT"]).parent / "dev_flash")
+        flash_candidates.append(Path.home() / ".config" / "rpcs3" / "dev_flash")
+        for cand in flash_candidates:
+            if (cand / "sys" / "external" / "flashMP3.pic").is_file():
+                env["PS3_DEV_FLASH"] = str(cand)
+                break
     env.setdefault("PS3RECOMP_GCM_SPU_PUT_KICK", "1")
     env.setdefault("GCM_FIFO_SEGMENT", "0x8000")
     env.setdefault("PS3RECOMP_VK_GUEST_PROGRAMS", "1")
     env.setdefault("PS3RECOMP_VK_WINDOW", "1")
+    env.setdefault("VK_DRAW_BATCH", "1")
+    env.setdefault("PS3RECOMP_VK_DIRECT_PRESENT", "1")
+    env.setdefault("PS3RECOMP_RSX_PRESENT_THREAD", "1")
+    env.setdefault("PS3RECOMP_RSX_PRESENT_THREAD_DEPTH", "2")
+    env.setdefault("SPU_INTERP_UNLIFTED", "1")
 
     run_cmd([str(launcher), game_id, str(elf)], env=env)
 

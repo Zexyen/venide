@@ -1,8 +1,52 @@
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 1d3c7272..54e10dba 100644
+index 1d3c7272..14e17c12 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
-@@ -1374,8 +1374,9 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
+@@ -1070,7 +1070,9 @@ static s32 spurs_create_taskset(CellSpurs* spurs, CellSpursTaskset* taskset,
+      * (spu_taskset_line_committed). */
+     extern void spu_taskset_register(uint32_t ea);
+     spu_taskset_register(taskset_ea);
+-    printf("[cellSpurs] CreateTaskset() ea=0x%08X spurs=0x%08X (real BE layout)\n", taskset_ea, spurs_ea);
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] CreateTaskset() ea=0x%08X spurs=0x%08X (real BE layout)\n", taskset_ea, spurs_ea); }
+     return CELL_OK;
+ }
+ 
+@@ -1157,7 +1159,9 @@ s32 cellSpursDestroyTaskset(CellSpursTaskset* taskset)
+     if (!taskset)
+         return CELL_SPURS_TASK_ERROR_NULL_POINTER;
+ 
+-    printf("[cellSpurs] DestroyTaskset()\n");
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] DestroyTaskset()\n"); }
+     return CELL_OK;
+ }
+ 
+@@ -1167,7 +1171,9 @@ s32 cellSpursShutdownTaskset(CellSpursTaskset* taskset)
+     if (!taskset)
+         return CELL_SPURS_TASK_ERROR_NULL_POINTER;
+ 
+-    printf("[cellSpurs] ShutdownTaskset()\n");
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] ShutdownTaskset()\n"); }
+     return CELL_OK;
+ }
+ 
+@@ -1177,7 +1183,9 @@ s32 cellSpursJoinTaskset(CellSpursTaskset* taskset)
+     if (!taskset)
+         return CELL_SPURS_TASK_ERROR_NULL_POINTER;
+ 
+-    printf("[cellSpurs] JoinTaskset()\n");
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] JoinTaskset()\n"); }
+     /* In a full implementation, wait for all tasks to complete */
+     return CELL_OK;
+ }
+@@ -1374,8 +1382,9 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
                  if (sz)
                      /* Async: SPURS tasks are persistent workers — running them
                       * inline would block this PPU thread forever (deadlock). */
@@ -14,8 +58,66 @@ index 1d3c7272..54e10dba 100644
              }
              return CELL_OK;
          }
+@@ -1430,8 +1439,10 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
+       if (s_r8) {
+           attr->argument_ea  = (u32)sizeContext;   /* r8 */
+           attr->lsPattern_ea = 0;                  /* r9 was a leftover */
+-          printf("[cellSpurs] TaskAttr R8-form: argument_ea=0x%08X (was 0x%08X)\n",
+-                 attr->argument_ea, (u32)(uintptr_t)argument);
++          { static int _n = 0;
++            if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++                printf("[cellSpurs] TaskAttr R8-form: argument_ea=0x%08X (was 0x%08X)\n",
++                       attr->argument_ea, (u32)(uintptr_t)argument); }
+       } }
+     /* SPURS_TASKATTR_DESC: a THIRD caller shape, found in Saints Row 2. Its
+      * taskset builder (func_009F56E0) does not pass eaContext/sizeContext/
+@@ -1490,9 +1501,11 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
+                  s_desc ? "" : " (auto)", d, (u32)attr->eaContext, attr->sizeContext,
+                  attr->lsPattern_ea, attr->argument_ea);
+       } }
+-    printf("[cellSpurs] _TaskAttributeInitialize(eaElf=0x%08X ctx=0x%08X szctx=%u lsp=0x%08X arg=0x%08X)\n",
+-           (u32)eaElf, (u32)attr->eaContext, attr->sizeContext,
+-           attr->lsPattern_ea, attr->argument_ea);
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] _TaskAttributeInitialize(eaElf=0x%08X ctx=0x%08X szctx=%u lsp=0x%08X arg=0x%08X)\n",
++                 (u32)eaElf, (u32)attr->eaContext, attr->sizeContext,
++                 attr->lsPattern_ea, attr->argument_ea); }
+     return CELL_OK;
+ }
+ 
+@@ -1590,7 +1603,9 @@ s32 _cellSpursTasksetAttributeInitialize(CellSpursTasksetAttribute* attr,
+     attr->revision = revision ? revision : 1;
+     attr->args = argTaskset;
+     attr->tasksetSize = CSTS_STRUCT_END;
+-    printf("[cellSpurs] _TasksetAttributeInitialize(rev=%u)\n", revision);
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 8) || ps3_log_verbose())
++          printf("[cellSpurs] _TasksetAttributeInitialize(rev=%u)\n", revision); }
+     return CELL_OK;
+ }
+ 
+diff --git a/libs/system/cellSysutil.h b/libs/system/cellSysutil.h
+index b944cd66..e2585114 100644
+--- a/libs/system/cellSysutil.h
++++ b/libs/system/cellSysutil.h
+@@ -90,8 +90,12 @@ extern "C" {
+ #define CELL_SYSUTIL_MAX_CALLBACKS  4
+ 
+ /* BGM playback */
+-#define CELL_SYSUTIL_BGMPLAYBACK_STATUS_STOP     0
+-#define CELL_SYSUTIL_BGMPLAYBACK_STATUS_PLAY     1
++/* BGM playback status (CellSysutilBgmPlaybackStatus.playerState):
++ * Sony PS3 SDK sysutil_bgmplayback.h defines PLAY=0, STOP=1. Reversing these
++ * made FMOD's BGM status query thread think XMB custom music was playing and
++ * mute all game audio. */
++#define CELL_SYSUTIL_BGMPLAYBACK_STATUS_PLAY     0
++#define CELL_SYSUTIL_BGMPLAYBACK_STATUS_STOP     1
+ #define CELL_SYSUTIL_BGMPLAYBACK_STATUS_PAUSE    2
+ 
+ /* System cache path size */
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index 4929d89c..0839b45b 100644
+index 4929d89c..32984719 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -1135,7 +1135,7 @@ static int s_report_hold_pass = 0;    /* this drain stopped on a held GET_REPORT
@@ -239,6 +341,17 @@ index 4929d89c..0839b45b 100644
                          /* The RSX has fetched past a RELEASE before its
                           * semaphore write lands, so a guest that sees the
                           * label must also see `get` past the command. `get`
+@@ -4631,7 +4653,9 @@ u32 cellGcmGetVBlankCount(void)
+ CellGcmTileInfo* cellGcmGetTileInfo(u8 index)
+ {
+     if (index >= CELL_GCM_MAX_TILE_COUNT) {
+-        printf("[cellGcmSys] WARNING: GetTileInfo index %u out of range\n", index);
++        static int _n = 0;
++        if (PS3_LOG_FIRST(_n, 4) || ps3_log_verbose())
++            printf("[cellGcmSys] WARNING: GetTileInfo index %u out of range\n", index);
+         return NULL;
+     }
+     return &s_tiles[index];
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
 index f8a97a62..748a06c8 100644
 --- a/libs/video/rsx_draw_engine.c
@@ -296,7 +409,7 @@ index 5b3d235b..1cc1d7a1 100644
  /* Present whatever the frame has recorded, for a host that drives the flip
   * itself rather than through the FIFO's 0xE944. */
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index 6f325854..a3d09965 100644
+index 6f325854..7dedb501 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -2000,21 +2000,34 @@ static int vk_create_swapchain(void)
@@ -339,7 +452,151 @@ index 6f325854..a3d09965 100644
      VkFormatProperties fp;
      pvkGetPhysicalDeviceFormatProperties(s_vk.phys, fmt.format, &fp);
      if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
-@@ -4473,9 +4486,22 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -2683,10 +2696,16 @@ static int vk_eng_init(void* user, u32 width, u32 height)
+ 
+ static void vk_eng_snapshot_recycle(vk_eng_obj* o);
+ 
++static void vk_eng_defer_release_snapshot(vk_eng_obj* o);
++
+ static void vk_eng_release(void* user, u32 handle)
+ {
+     (void)user;
+     if (!handle || handle >= VK_ENG_MAX_OBJ || s_eobj[handle].kind == VK_ENG_FREE) return;
++    if (s_eobj[handle].kind == VK_ENG_COLOR && s_eobj[handle].snapshot && s_eb_pending) {
++        vk_eng_defer_release_snapshot(&s_eobj[handle]);
++        return;
++    }
+     if (s_eobj[handle].kind == VK_ENG_COLOR)
+         for (u32 i = 1; i < VK_ENG_MAX_OBJ; i++)
+             if (s_eobj[i].kind == VK_ENG_VIEW && s_eobj[i].surface == handle) {
+@@ -3311,9 +3330,15 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+     o->kind = VK_ENG_TEXTURE; o->fmt = vf; o->w = w; o->h = h; o->cube = (u8)cube; o->mips = mips;
+     o->bpp = bc ? 0 : bpp; o->block = bc ? bpp : 0;
+     /* UNDEFINED -> GENERAL for every level and face before the uploads arrive. */
+-    if (vk_begin()) goto fail;
+-    vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
+-    if (vk_submit_and_wait()) goto fail;
++    if (vk_eb_active()) {
++        if (!s_eb_pending && vk_begin()) goto fail;
++        vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
++        vk_eb_recorded();
++    } else {
++        if (vk_begin()) goto fail;
++        vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
++        if (vk_submit_and_wait()) goto fail;
++    }
+     return hd;
+ fail:
+     vk_destroy_image(&o->im);
+@@ -3418,7 +3443,9 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
+     }
+     o->kind = VK_ENG_COLOR; o->snapshot = 1;
+     o->fmt = t->fmt; o->bpp = t->bpp; o->w = t->w; o->h = t->h;
+-    if (vk_begin()) { vk_eng_release(user, hd); return 0; }
++    const int batch = vk_eb_active();
++    if (batch ? (!s_eb_pending && vk_begin()) : vk_begin()) { vk_eng_release(user, hd); return 0; }
++    if (batch) vk_cmd_after_everything(s_vk.cmd);
+     vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT,
+                      reused ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED);
+     vk_barrier_image(t->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
+@@ -3431,7 +3458,8 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
+                     o->im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+     /* The copy, made visible to whatever samples it next. */
+     vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
+-    if (vk_submit_and_wait()) { vk_eng_release(user, hd); return 0; }
++    if (batch) vk_eb_recorded();
++    else if (vk_submit_and_wait()) { vk_eng_release(user, hd); return 0; }
+     return hd;
+ }
+ 
+@@ -4159,6 +4187,11 @@ static VkImageView vk_eng_scratch_depth(u32 w, u32 h)
+ {
+     if (s_e2.scratch_depth.view && s_e2.scratch_w >= w && s_e2.scratch_h >= h)
+         return s_e2.scratch_depth.view;
++    /* Grow monotonically to max(w, scratch_w) x max(h, scratch_h) so alternating
++     * 1280x720 and 1024x1024 passes do not ping-pong-recreate the scratch depth
++     * and flush the framebuffer cache every frame. */
++    if (w < s_e2.scratch_w) w = s_e2.scratch_w;
++    if (h < s_e2.scratch_h) h = s_e2.scratch_h;
+     vk_eng_drop_framebuffers();
+     vk_destroy_image(&s_e2.scratch_depth);
+     if (vk_create_image(&s_e2.scratch_depth, s_vk.depth_format, w, h,
+@@ -4279,6 +4312,8 @@ static VkImageView vk_eng_dummy_2d_view(void)
+ #define VK_EB_UB_BYTES   (32u << 20)
+ #define VK_EB_SB_BYTES   (64u << 20)   /* texture upload staging */
+ #define VK_EB_MAX_SETS   1024u
++#define VK_EB_MAX_DEF_SNAPS 32u
++#define VK_EB_MAX_DEF_VIEWS 64u
+ 
+ static struct {
+     int              on;            /* -1 undecided, 0 off, 1 on */
+@@ -4288,6 +4323,10 @@ static struct {
+     VkDescriptorPool pool;
+     u32              sets;
+     unsigned long long draws, flushes;
++    struct { vk_image im; VkFormat fmt; u32 w, h; } def_snaps[VK_EB_MAX_DEF_SNAPS];
++    u32              def_snaps_n;
++    VkImageView      def_views[VK_EB_MAX_DEF_VIEWS];
++    u32              def_views_n;
+ } s_eb = { .on = -1 };
+ 
+ static int vk_eb_on(void)
+@@ -4377,10 +4416,54 @@ static void vk_eng_flush(void)
+     vk_submit_and_wait();
+     s_eb.vb_head = s_eb.ib_head = s_eb.ub_head = s_eb.sb_head = 0;
+     if (s_eb.sets) { pvkResetDescriptorPool(s_vk.device, s_eb.pool, 0); s_eb.sets = 0; }
++    for (u32 i = 0; i < s_eb.def_views_n; i++)
++        if (s_eb.def_views[i]) pvkDestroyImageView(s_vk.device, s_eb.def_views[i], NULL);
++    s_eb.def_views_n = 0;
++    for (u32 i = 0; i < s_eb.def_snaps_n; i++) {
++        vk_eng_obj tmp = { 0 };
++        tmp.im = s_eb.def_snaps[i].im;
++        tmp.fmt = s_eb.def_snaps[i].fmt;
++        tmp.w = s_eb.def_snaps[i].w;
++        tmp.h = s_eb.def_snaps[i].h;
++        vk_eng_snapshot_recycle(&tmp);
++    }
++    s_eb.def_snaps_n = 0;
+     if ((++s_eb.flushes & 0x3FFFu) == 0)
+         VK_LOG("draw batching: %llu draws in %llu submissions\n", s_eb.draws, s_eb.flushes);
+ }
+ 
++static void vk_eng_defer_release_snapshot(vk_eng_obj* o)
++{
++    u32 handle = (u32)(o - s_eobj);
++    /* Count views referencing this snapshot to ensure space in def_views. */
++    u32 nv = 0;
++    for (u32 i = 1; i < VK_ENG_MAX_OBJ; i++)
++        if (s_eobj[i].kind == VK_ENG_VIEW && s_eobj[i].surface == handle) nv++;
++    if (s_eb.def_snaps_n >= VK_EB_MAX_DEF_SNAPS ||
++        s_eb.def_views_n + nv > VK_EB_MAX_DEF_VIEWS) {
++        vk_eng_flush();
++        for (u32 i = 1; i < VK_ENG_MAX_OBJ; i++)
++            if (s_eobj[i].kind == VK_ENG_VIEW && s_eobj[i].surface == handle) {
++                vk_destroy_image(&s_eobj[i].im);
++                memset(&s_eobj[i], 0, sizeof s_eobj[i]);
++            }
++        vk_eng_snapshot_recycle(o);
++        memset(o, 0, sizeof *o);
++        return;
++    }
++    for (u32 i = 1; i < VK_ENG_MAX_OBJ; i++)
++        if (s_eobj[i].kind == VK_ENG_VIEW && s_eobj[i].surface == handle) {
++            if (s_eobj[i].im.view) s_eb.def_views[s_eb.def_views_n++] = s_eobj[i].im.view;
++            memset(&s_eobj[i], 0, sizeof s_eobj[i]);
++        }
++    s_eb.def_snaps[s_eb.def_snaps_n].im  = o->im;
++    s_eb.def_snaps[s_eb.def_snaps_n].fmt = o->fmt;
++    s_eb.def_snaps[s_eb.def_snaps_n].w   = o->w;
++    s_eb.def_snaps[s_eb.def_snaps_n].h   = o->h;
++    s_eb.def_snaps_n++;
++    memset(o, 0, sizeof *o);
++}
++
+ static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSize bytes, VkDeviceSize align)
+ {
+     const VkDeviceSize at = (*head + align - 1u) / align * align;
+@@ -4473,9 +4556,22 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (!(s_e2.warned & 32u)) { VK_LOG("engine: draw into colour format %d with a pipeline built for %d skipped\n", (int)rt0->fmt, (int)P->rt_fmt); s_e2.warned |= 32u; }
          return;
      }
@@ -364,10 +621,99 @@ index 6f325854..a3d09965 100644
      if (!dview) return;
      const u32 dkey = (zo && dview == zo->im.view) ? s_eng_bound.depth : 0xFFFFFFFFu;
  
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 623f285b..f0ccef29 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -513,7 +513,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
+ 
+ void spu_mfc_release(spu_context* ctx)
+ {
+-    if (!ctx) return;
++    if (!ctx || !__atomic_load_n(&s_mfc_slots, __ATOMIC_ACQUIRE)) return;
+     AcquireSRWLockExclusive(&s_mfc_claim_lock);
+     for (spu_mfc_slot** link = &s_mfc_slots; *link; link = &(*link)->next) {
+         if ((*link)->ctx != ctx) continue;
+@@ -2923,6 +2923,26 @@ void spu_indirect_branch(spu_context* ctx)
+     }
+ 
+     if (!fn && !ctx->policy_mode && ctx->pc >= SPU_JM2_KERNEL_BASE) {
++        /* SPU_INTERP_UNLIFTED=1: if real code is present at the target, run it
++         * through the interpreter instead of ending the job. No lift can exist
++         * for a module the title loads at runtime -- You Don't Know Jack's FMOD
++         * mixer relocates a DSP plugin into local store and calls it -- and the
++         * interpreter rejoins the compiled path as soon as it reaches a lifted
++         * address, which is what the plugin's return does. Opt-in so titles
++         * that reach here on a genuinely bad pc keep the loud stop. */
++        { uint32_t p = ctx->pc & SPU_LS_MASK;
++          uint32_t w0 = ((uint32_t)ctx->ls[p] << 24) | ((uint32_t)ctx->ls[p+1] << 16) |
++                        ((uint32_t)ctx->ls[p+2] << 8) | ctx->ls[p+3];
++          static int s_iu = -1;
++          if (s_iu < 0) { const char* e = getenv("SPU_INTERP_UNLIFTED"); s_iu = e ? 1 : 0; }
++          if (s_iu && w0) {
++              static int _n = 0;
++              if (PS3_LOG_FIRST(_n, 8))
++                  fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
++                          "(runtime-loaded code)\n", ctx->image_id, p);
++              spu_interp_run(ctx, p);
++              return;
++          } }
+         static uint32_t seen[16]; static int n_seen = 0;
+         int known = 0;
+         for (int i = 0; i < n_seen; i++) if (seen[i] == ctx->pc) { known = 1; break; }
+@@ -2952,26 +2972,6 @@ void spu_indirect_branch(spu_context* ctx)
+               } }
+             fflush(stderr);
+         }
+-        /* SPU_INTERP_UNLIFTED=1: if real code is present at the target, run it
+-         * through the interpreter instead of ending the job. No lift can exist
+-         * for a module the title loads at runtime -- You Don't Know Jack's FMOD
+-         * mixer relocates a DSP plugin into local store and calls it -- and the
+-         * interpreter rejoins the compiled path as soon as it reaches a lifted
+-         * address, which is what the plugin's return does. Opt-in so titles
+-         * that reach here on a genuinely bad pc keep the loud stop. */
+-        { uint32_t p = ctx->pc & SPU_LS_MASK;
+-          uint32_t w0 = ((uint32_t)ctx->ls[p] << 24) | ((uint32_t)ctx->ls[p+1] << 16) |
+-                        ((uint32_t)ctx->ls[p+2] << 8) | ctx->ls[p+3];
+-          static int s_iu = -1;
+-          if (s_iu < 0) { const char* e = getenv("SPU_INTERP_UNLIFTED"); s_iu = e ? 1 : 0; }
+-          if (s_iu && w0) {
+-              static int _n = 0;
+-              if (PS3_LOG_FIRST(_n, 8))
+-                  fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
+-                          "(runtime-loaded code)\n", ctx->image_id, p);
+-              spu_interp_run(ctx, p);
+-              return;
+-          } }
+         spu_halt(ctx);
+         return;
+     }
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+index 2d3d93a4..5ce014d3 100644
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -316,6 +316,8 @@ static void spu_coh_wake_watches(uint32_t line)
+ void spu_coh_unregister(spu_context* ctx)
+ {
+     if (!ctx) return;
++    if (!__atomic_load_n(&ctx->coh_listed, __ATOMIC_ACQUIRE) && !ctx->coh_live_counted)
++        return;
+     /* Under the lock-line lock, which every walker of s_coh_ctxs holds: a
+      * notifier that loaded this pointer just before removal would
+      * otherwise go on dereferencing it after the job returned and its stack
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
-index d884d0e8..3cb18057 100644
+index d884d0e8..25c0c58b 100644
 --- a/runtime/spu/spu_workload.c
 +++ b/runtime/spu/spu_workload.c
+@@ -282,7 +282,7 @@ static uint64_t spu_workload_content_hash(const uint8_t* p, size_t n)
+ }
+ static uint64_t spu_workload_fingerprint_cached(const uint8_t* image, size_t n)
+ {
+-    enum { SLOTS = 8 };
++    enum { SLOTS = 64 };
+     static struct { const uint8_t* image; size_t n; uint64_t content, fp; } s_fp[SLOTS];
+     static unsigned s_next;
+ #ifdef _WIN32
 @@ -644,8 +644,8 @@ static void spu_taskset_task_exited(uint32_t taskset_ea, uint32_t done_task)
      for (int i = 0; i < n_start; i++) {
          fprintf(stderr, "[taskset] start task %u of taskset 0x%08X elf=0x%08X "
@@ -379,7 +725,36 @@ index d884d0e8..3cb18057 100644
      }
      s_ts_held = 0; ts_unlock();
  }
-@@ -1605,6 +1605,17 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
+@@ -857,9 +857,12 @@ static void spu_async_run(spu_async_job* j)
+                  * both audio tasks run task 1's descriptor). */
+                 if (j->taskset_ea) {
+                     spurs_pm_build_context(ls, j->taskset_ea, j->taskid, 0, 0);
+-                    fprintf(stderr, "[taskset] built SpursTasksetContext image=%d "
+-                            "taskset=0x%08X task=%u\n", j->image_id,
+-                            j->taskset_ea, j->taskid); fflush(stderr);
++                    static int _n = 0;
++                    if (PS3_LOG_FIRST(_n, 16) || ps3_log_verbose()) {
++                        fprintf(stderr, "[taskset] built SpursTasksetContext image=%d "
++                                "taskset=0x%08X task=%u\n", j->image_id,
++                                j->taskset_ea, j->taskid); fflush(stderr);
++                    }
+                 }
+             }
+             /* ---- Bink-layer probe + real-policy A/B (image 3 = binkspu) ----
+@@ -997,8 +1000,10 @@ static void spu_async_run(spu_async_job* j)
+                   FILE* f = fopen(path, "wb");
+                   if (f) { fwrite(ls, 1, SPU_LS_SIZE, f); fclose(f);
+                       fprintf(stderr, "[spu_workload] wrote local store -> %s\n", path); } } }
+-            fprintf(stderr, "[spu_workload] async image=%d RETURNED rc=%d "
+-                    "(job ran to completion, did not loop)\n", j->image_id, rc);
++            { static int _n = 0;
++              if (PS3_LOG_FIRST(_n, 16) || ps3_log_verbose())
++                  fprintf(stderr, "[spu_workload] async image=%d RETURNED rc=%d "
++                          "(job ran to completion, did not loop)\n", j->image_id, rc); }
+             spu_serial_release();
+             if (j->taskset_ea) spu_taskset_task_exited(j->taskset_ea, j->taskid);
+         }
+@@ -1605,6 +1610,17 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
  
  int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
                                  uint32_t args_ea)
@@ -397,7 +772,7 @@ index d884d0e8..3cb18057 100644
  {
      if (!image || image_size == 0) return 0;
  
-@@ -1645,12 +1656,7 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+@@ -1645,12 +1661,7 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
      if (!j) return 0;
      j->image = image; j->image_size = image_size; j->args_ea = args_ea;
      j->fn = fn; j->image_id = image_id;
@@ -411,6 +786,21 @@ index d884d0e8..3cb18057 100644
      /* Mark the task running NOW, not when its thread starts: in that gap another
       * task's exit saw it ready-but-not-running and started it a second time
       * (Twisted Metal's level-load inflate tasks each ran twice, concurrently). */
+@@ -1669,9 +1680,11 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+         if ((j->r3[0] >> 16) == 0x40) j->have_r3 = 1;   /* valid marker */
+     }
+ 
+-    fprintf(stderr,
+-        "[spu_workload] dispatch HIT (async) fp=0x%016llX args=0x%08X image=%d -> spawning thread\n",
+-        (unsigned long long)fp, args_ea, image_id);
++    { static int _n = 0;
++      if (PS3_LOG_FIRST(_n, 16) || ps3_log_verbose())
++          fprintf(stderr,
++              "[spu_workload] dispatch HIT (async) fp=0x%016llX args=0x%08X image=%d -> spawning thread\n",
++              (unsigned long long)fp, args_ea, image_id); }
+     if (args_ea) { extern uint8_t* vm_base; const uint8_t* c = vm_base + args_ea;
+         static int _d=0; if (PS3_LOG_FIRST(_d, 1)) {
+             /* Dump a larger window of the task context buffer + scan for any word
 diff --git a/runtime/spu/spu_workload.h b/runtime/spu/spu_workload.h
 index 69292e58..5c0df0db 100644
 --- a/runtime/spu/spu_workload.h
@@ -431,6 +821,180 @@ index 69292e58..5c0df0db 100644
  /* Number of currently registered lifted SPU binaries (diagnostics/tests). */
  unsigned spu_workload_count(void);
  
+diff --git a/runtime/spu/spurs_job.c b/runtime/spu/spurs_job.c
+index 4e2fc51f..374ccc30 100644
+--- a/runtime/spu/spurs_job.c
++++ b/runtime/spu/spurs_job.c
+@@ -39,6 +39,7 @@
+ #include "spu_workload.h"
+ #include "spu_context.h"
+ 
++#include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -180,14 +181,25 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+         return -1;
+     }
+ 
+-    uint8_t* ls = (uint8_t*)calloc(1, SPU_LS_SIZE);
+-    if (!ls) return -1;
++    /* Reuse a thread-local spu_context and zero only the header/state plus the
++     * BSS/context gaps (matching Sony SPURS jm2, which does not zero scratch or
++     * stack between jobs). Avoids 266 KB memset per Edge Geometry job (~15k/s). */
++    static SPURS_JOB_TLS spu_context s_job_ctx;
++    spu_context* ctxp = &s_job_ctx;
++    memset(ctxp, 0, offsetof(spu_context, ls_store));
++    memset(&ctxp->ls, 0, sizeof(spu_context) - offsetof(spu_context, ls));
++    ctxp->ls       = ctxp->ls_store;
++    ctxp->spu_id   = 0;
++    ctxp->status   = SPU_STATUS_STOPPED;
++    ctxp->image_id = image_id;
++    uint8_t* ls    = ctxp->ls;
+ 
+     /* ---- binary at LS 0 (PIC, so delta 0 keeps the lifted addresses) ---- */
+     memcpy(ls, vm_base + ea_bin, size_bin);
+ 
+     /* ---- regions, following _cellSpursCheckJob's own arithmetic --------- */
+     uint32_t p         = ALIGN1024(size_bin);
++    if (p > size_bin) memset(ls + size_bin, 0, p - size_bin);
+     /* Same rule as the scratch pointer: these are REGION BASES and stay valid
+      * when the region is empty. NULL invites the job to dereference 0 -- and
+      * since the job binary loads at LS 0, reading through a null base returns
+@@ -197,6 +209,7 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+      * like floats -- they were opcodes. */
+     uint32_t io_ls     = p;                p += ALIGN1024(size_io);
+     uint32_t out_ls    = p;                p += ALIGN1024(size_out);
++    if (size_out) memset(ls + out_ls, 0, ALIGN1024(size_out));
+     if (use_io && !out_ls) out_ls = io_ls;    /* in-out: output shares ioBuffer */
+     uint32_t ss_size   = ALIGN1024(size_scr + size_stk);
+     /* The scratch pointer is the BASE OF THE SCRATCH+STACK BLOCK, and it is
+@@ -237,11 +250,15 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+         io_used += (sz + 15u) & ~15u;
+     }
+ 
++    if (ALIGN1024(size_io) > io_used)
++        memset(ls + io_ls + io_used, 0, ALIGN1024(size_io) - io_used);
++
+     /* ---- context + descriptor, parked above the job's memory region ------
+      * jm2 keeps these in its own bss (outside job memory); we load the job at
+      * LS 0, so the top of LS is the equivalent free space. */
+     uint32_t desc_ls = SPU_LS_SIZE - 0x400;     /* descriptors are <= 1024 B */
+     uint32_t ctx_ls  = desc_ls - 0x40;          /* CellSpursJobContext2, 48 B */
++    memset(ls + ctx_ls, 0, SPU_LS_SIZE - ctx_ls);
+     uint32_t dsz     = job_desc_size ? job_desc_size : 256u;
+     if (dsz > 0x400) dsz = 0x400;
+     if (p > ctx_ls)
+@@ -364,10 +381,6 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+     }
+ 
+     /* ---- enter the job -------------------------------------------------- */
+-    spu_context ctx;
+-    spu_context_init(&ctx, 0);
+-    ctx.image_id = image_id;
+-    memcpy(ctx.ls, ls, SPU_LS_SIZE);
+     /* SPU stack grows down. A function saves its link register in its
+      * caller's frame, at 16($sp), so the entry's first store lands 16 bytes
+      * above $sp. The cache buffers start right at stack_top: with $sp at
+@@ -377,22 +390,22 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+      * stack. */
+     uint32_t sp = (stack_top - 32u) & ~15u;
+     uint32_t stk_base = s_ls + size_scr;
+-    ctx.gpr[1]._u32[0] = sp;
++    ctxp->gpr[1]._u32[0] = sp;
+     /* SPU ABI: word 1 of $sp holds available stack bytes for -mstack-check
+      * guards (ai $sp,$sp,-N; xswd $t,$sp; heqi $t,-1). Leaving it 0 causes
+      * jobs compiled with stack checks to HALT-ASSERT on their first frame. */
+-    ctx.gpr[1]._u32[1] = (sp > stk_base) ? (sp - stk_base) : 0u;
++    ctxp->gpr[1]._u32[1] = (sp > stk_base) ? (sp - stk_base) : 0u;
+     /* Link register: where the job returns when it is done. The job manager
+      * would pass an address inside itself; 0 makes the job re-enter its own
+      * entry at LS 0 and run a bogus second lap. */
+-    ctx.gpr[0]._u32[0] = 0x3FF00u;                   /* SPU_JOB_RETURN_LS */
+-    ctx.gpr[3]._u32[0] = ctx_ls;                     /* CellSpursJobContext2* */
+-    ctx.gpr[4]._u32[0] = desc_ls;                    /* CellSpursJob256*      */
++    ctxp->gpr[0]._u32[0] = 0x3FF00u;                   /* SPU_JOB_RETURN_LS */
++    ctxp->gpr[3]._u32[0] = ctx_ls;                     /* CellSpursJobContext2* */
++    ctxp->gpr[4]._u32[0] = desc_ls;                    /* CellSpursJob256*      */
+ 
+     { static int _n = 0;
+       if (PS3_LOG_FIRST(_n, 4))
+           fprintf(stderr, "[spurs-job] ENTER r3=%08X r4=%08X r1=%08X entry-fn image=%d\n",
+-                  ctx.gpr[3]._u32[0], ctx.gpr[4]._u32[0], ctx.gpr[1]._u32[0],
++                  ctxp->gpr[3]._u32[0], ctxp->gpr[4]._u32[0], ctxp->gpr[1]._u32[0],
+                   image_id); }
+     /* NOTE: after its work the job's runtime jumps to LS 0 ("return to the
+      * jm2 kernel" -- real layout has the kernel at 0, jobs above; we load the
+@@ -400,7 +413,7 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+      * and trips its parameter guard, which HALTS -- ending the run. So the
+      * HALT-ASSERT heqi 0x1650 seen once per jm2 job is NORMAL COMPLETION
+      * noise, not a failure: the job's real work finished before the jump. */
+-    spu_run_with_halt(entry, &ctx);
++    spu_run_with_halt(entry, ctxp);
+ 
+     /* Capture the job's outbound mailbox. These are LS POINTERS TO STRINGS for
+      * the SPU printf service, NOT query results -- value 0x83C0 from the sound
+@@ -408,29 +421,31 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+      * comment here claimed they carried the title's bus counts; they do not,
+      * and feeding them into the completion event turned 0x40000000 into a 1 GB
+      * allocation request. Kept because the printf service needs them. */
+-    memcpy(s_job_ls, ctx.ls, SPU_LS_SIZE);   /* keep the store readable */
++    if (g_spurs_job_ls_handle) {
++        memcpy(s_job_ls, ctxp->ls, SPU_LS_SIZE);   /* keep the store readable */
++        s_job_ls_valid = 1;
++    }
+     /* TEMP SPURS_JOB_LSWORD=<img>:<lsa>: after a job of that image, print the
+      * LS word at lsa and every other LS offset holding the same value. */
+     { static int img = -2; static uint32_t lsa; static int n = 0;
+       if (img == -2) { const char* e = ps3_env_once("SPURS_JOB_LSWORD"); img = -1;
+           if (e) { img = atoi(e); const char* c = strchr(e, ':'); lsa = c ? (uint32_t)strtoul(c + 1, 0, 16) : 0; } }
+       if (img == image_id && n++ < 3) {
+-          const uint8_t* q = ctx.ls + (lsa & 0x3FFFC);
++          const uint8_t* q = ctxp->ls + (lsa & 0x3FFFC);
+           uint32_t v = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+           fprintf(stderr, "[lsword] img=%d job=0x%08X LS[0x%05X]=0x%08X io=0x%05X also at:", image_id, job_ea, lsa, v, io_ls);
+           for (uint32_t o = 0; o + 4 <= SPU_LS_SIZE; o += 4) {
+-              const uint8_t* p = ctx.ls + o;
++              const uint8_t* p = ctxp->ls + o;
+               if (o != (lsa & 0x3FFFC) && ((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]) == v)
+                   fprintf(stderr, " 0x%05X", o);
+           }
+           fprintf(stderr, "\n");
+       } }
+-    s_job_ls_valid = 1;
+ 
+-    g_spurs_job_mbox      = spu_channel_has_data(&ctx.ch_out_mbox)
+-                          ? ctx.ch_out_mbox.value : 0;
+-    g_spurs_job_mbox_intr = spu_channel_has_data(&ctx.ch_out_intr_mbox)
+-                          ? ctx.ch_out_intr_mbox.value : 0;
++    g_spurs_job_mbox      = spu_channel_has_data(&ctxp->ch_out_mbox)
++                          ? ctxp->ch_out_mbox.value : 0;
++    g_spurs_job_mbox_intr = spu_channel_has_data(&ctxp->ch_out_intr_mbox)
++                          ? ctxp->ch_out_intr_mbox.value : 0;
+     g_spurs_job_mbox_valid = g_spurs_job_mbox || g_spurs_job_mbox_intr;
+     { uint32_t _cb = g32(job_ea + 0x4C);
+       g_spurs_job_cmd = _cb ? (g32(_cb) >> 16) : 0; }
+@@ -442,7 +457,7 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+ 
+     if (ps3_env_once("SPURS_JOB_DUMP")) {
+         fprintf(stderr, "[spurs-job] job 0x%08X exit: status=0x%X stop=0x%X pc=0x%05X\n",
+-                job_ea, ctx.status, ctx.stop_code, ctx.pc);
++                job_ea, ctxp->status, ctxp->stop_code, ctxp->pc);
+         /* Post-run view of the same command block: the game polls result/status
+          * fields the job writes back -- a before/after diff shows whether the
+          * handler delivered its completion or the PPU waits on stale state. */
+@@ -457,9 +472,7 @@ int spu_run_spurs_job(spu_lifted_entry_fn entry, int image_id,
+         fflush(stderr);
+     }
+ 
+-    spu_mfc_release(&ctx);
+-    spu_coh_unregister(&ctx);   /* stack local: out of the reserver set */
+-    { extern void spu_mfc_release(spu_context*); spu_mfc_release(&ctx); }
+-    free(ls);
++    spu_mfc_release(ctxp);
++    spu_coh_unregister(ctxp);   /* out of the reserver set */
+     return 0;
+ }
 diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
 index 9f6f880c..fc69c1e8 100644
 --- a/runtime/syscalls/sys_event.c

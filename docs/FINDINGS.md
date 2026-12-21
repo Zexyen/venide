@@ -294,6 +294,70 @@ Verdict Day as well:
     `location == 1` surface, zero-cost when none are dirty) restores full
     metallic/painted AC part textures on the player Armored Core.
 
+---
+
+## ACV Audio Bring-Up & Performance Optimization
+
+### Live Gameplay Audio (BGM + Radio Voice + SFX)
+
+Three independent issues prevented audio playback and muted the mixer after boot:
+
+1. **PS3 Firmware `flashMP3.pic` + SPU PIC DSP Plugin Execution (`port/common/venide_runner.cpp`, `scripts/build_venide.py`, `engine/runtime/spu/spu_channels.c`)**:
+   - FMOD Ex loads `/dev_flash/sys/external/flashMP3.pic` during audio startup;
+     without `PS3_DEV_FLASH` pointing at a dumped `dev_flash` directory, FMOD
+     never calls `cellAudioPortStart`. Both `venide_runner.cpp` and
+     `build_venide.py` now auto-detect `dev_flash` next to `PS3_HDD0_ROOT` or
+     in `~/.config/rpcs3/dev_flash`.
+   - FMOD's SPU mixer (`image=4`, `spu_0003_at_01AA1200`) DMA-loads
+     runtime-relocated PIC codec/DSP plugins (`spu_0005..spu_0023` and
+     `flashMP3.pic`) into `.bss` (`LS 0x14700..0x1CBFF`, e.g. `0x15AE0`,
+     `0x1C458`, `0x16088`, `0x19548`). Without `SPU_INTERP_UNLIFTED=1`, the
+     mixer halted on round #6 when branching into unlifted LS. Defaulting
+     `SPU_INTERP_UNLIFTED=1` (and running `spu_interp_run()` before the
+     `"ending the job"` log in `spu_channels.c`) keeps FMOD's SPU mixer
+     producing continuous 8-channel 48 kHz PCM.
+2. **`CELL_SYSUTIL_BGMPLAYBACK_STATUS` Inversion (`engine/libs/system/cellSysutil.h`)**:
+   - PS3 SDK defines `CELL_SYSUTIL_BGMPLAYBACK_STATUS_PLAY = 0` and
+     `CELL_SYSUTIL_BGMPLAYBACK_STATUS_STOP = 1`; upstream `ps3recomp` had them
+     inverted (`STOP = 0`, `PLAY = 1`), causing ACV's `FMOD BGM status query
+     thread` to assume XMB custom music was active and suppress game BGM.
+3. **`cellSaveDataAutoLoad2` `NODATA` Return Code (`port/common/venide_hle.cpp`)**:
+   - When `BLUS30516GAMEDAT0C8` (Options/System save) does not yet exist on
+     disk (`isNewData = 1`), ACV's `funcStat` returns
+     `CELL_SAVEDATA_CBRESULT_ERR_NODATA (-4)`. Upstream `cellSaveDataAutoLoad2`
+     mapped `NODATA` to `CELL_OK (0)`, causing ACV to parse an uninitialized
+     buffer as a valid Options save (`Music Volume = 0`, `Effects Volume = 0`,
+     `Voice Volume = 0`, `Vibration Function = 183`) and mute all channels
+     ~19 s after boot. `hle_venide_cellSaveDataAutoLoad2` now returns
+     `CELL_SAVEDATA_ERROR_CBRESULT (0x8002B401)` when no `PARAM.SFO` exists and
+     the upstream handler returned `0`, matching Dantelion2's status decoder
+     (`func_01534990`).
+
+**Verified result:** Continuous live audio (BGM, menu SFX, radio voice, weapon/engine
+SFX) across Title (`0.53` peak), Setup (`0.49` peak), and live 3D Prologue `m0299`
+(`0.35–0.52` peaks across 8,100+ non-zero 8 KiB PCM blocks, 4 blocks buffered
+ahead, real SDL2 audio output).
+
+### Performance Optimizations
+
+| Change | Location | Impact |
+| --- | --- | --- |
+| **Batched Vulkan Draws & Async Present Defaults** (`VK_DRAW_BATCH=1`, `PS3RECOMP_VK_DIRECT_PRESENT=1`, `PS3RECOMP_RSX_PRESENT_THREAD=1`, depth `2`) | `port/common/venide_runner.cpp`, `scripts/build_venide.py` | Eliminates per-draw Vulkan submits and moves Wayland swapchain acquire/present off the RSX FIFO thread (`stage_ms avg ~0.04 ms`). |
+| **Batched Color Snapshots, Texture Transitions, Deferred Snapshot Release & Monotonic Scratch Depth** | `engine/libs/video/rsx_vulkan_backend.c` | Batches `vk_eng_color_snapshot()` and `vk_eng_texture_create()` layout barriers into the active command buffer, defers feedback snapshot destruction until `vk_eng_flush()` (~2x fewer Vulkan submits), and eliminates `1280x720 <-> 1024x1024` scratch depth reallocation every frame. |
+| **Parallel `cellSpursJq` Worker Pool (3 workers)** | `port/common/venide_hle.cpp` | Runs `EdgeGeometry_JobQueue` (`spujob_01_at_01A25580`, 650–1,500 jobs/frame) across 3 concurrent SPU workers (configurable via `VENIDE_JQ_WORKERS=1..6`, each with its own SPU ID and atomic ring pop). 3 workers achieves peak throughput with `0` FIFO resyncs (4+ triggers lockline contention on the heaviest street view). |
+| **Low-Overhead SPURS Job Context + 64-Slot Fingerprint Cache + Lock-Free Fast-Paths** | `engine/runtime/spu/spurs_job.c`, `spu_workload.c`, `spu_coherency.c`, `spu_channels.c` | Replaces per-job `calloc(256 KiB)` + 2x `memcpy(256 KiB)` + `memset(266 KiB)` with a thread-local `s_job_ctx` (~5 KiB selective zeroing), bumps the SPU fingerprint cache from 8 to 64 slots (covering all 28 SPURS job binaries), and skips mutexes on unreserved lines/channels. |
+| **`-O2` Lifted PPU Codegen** | `cmake/VenideGame.cmake` | Upgrades default lifted PPU compilation from `-O1` to `-O2`. |
+| **Silenced Per-Frame Log Spam + RSX Startup Barrier + Opt-in `VENIDE_PERF=1`** | `engine/libs/spurs/cellSpurs.c`, `spu_workload.c`, `cellGcmSys.c`, `port/common/venide_runner.cpp` | ~17x log reduction on hot paths, eliminates the early-boot black-screen race before `rsx_backend_init()` finishes, and adds zero-overhead opt-in 5-second FPS/FIFO/JobQueue telemetry. |
+
+**Measured Performance (ACV `BLUS30516` `01.03`, Vulkan Guest Shaders on RADV RX 9070 XT):**
+- **Menus / Title / Setup:** **65–73 FPS** (60 FPS paced on Wayland swapchain, `fifo` ~25 ms / 5 s, `0` drops).
+- **Live 3D Prologue (`m0299`):** Improved from **~1.8 FPS** (1 serial worker, unbatched Vulkan, `-O1`) to **12.2–14.8 FPS** (~7x–8x speedup, `0` FIFO resyncs).
+
+**Remaining Headroom Toward Locked 30 FPS:**
+1. **`rsx_draw_engine.c` CPU & Remaining Submits (~2.1 s / 5 s in `fifo`)**: CPU `dc_fetch` + `sink_bind_textures` (~1.1 s / 5 s) and remaining synchronous `vk_submit_and_wait()` calls (~0.7 s / 5 s).
+2. **Edge Geometry SPU Job (`spujob_01_at_01A25580`)**: ~10 s CPU / 5 s across 3 worker threads (~650–1,500 jobs/frame).
+3. **Lifting Hot FMOD PIC DSP Plugins (`spu_lifter.py --reloc` + `spu_overlay_register_sig`)**: Lifting the 2 hottest runtime-relocated FMOD plugins (`LS 0x1C458` and `0x14800..0x16200`) would cut FMOD SPU mixer cost from ~4–6 ms/block (~40M interpreter steps/s) to <0.3 ms/block and eliminate occasional `LIBAUDIO DROPOUT` glitches during heavy loading spikes.
+
 ### Verified Milestone State (ACV `BLUS30516` `01.03`)
 
 Cold boot -> Logos -> Autosave -> `NewGameLoad` -> Welcome -> Setup -> Emblem ->
@@ -303,6 +367,7 @@ Pilot Name OSK (`Raven`) -> Opening Movie (`acv_opening.pam`) -> `Ac4SortieScene
 helicopter, skyscrapers, banners, fire/smoke, clouds)** -> **Basic Movement
 Tutorial (dismissable)** -> **Live Playable 3D Prologue (`Head for the
 rendezvous point.`, textured & lit player Armored Core, 3D city street,
-semi-truck, billboards, 3D `Route` waypoint HUD)** on Vulkan
-(`PS3RECOMP_VK_GUEST_PROGRAMS=1`), with `0` panics, `0` halts, `0` SPURS job
-misses, and `0` RSX FIFO resyncs across 324,000+ live Edge Geometry jobs.
+semi-truck, billboards, 3D `Route` waypoint HUD)** with **full live audio (BGM,
+radio voice, SFX)** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`,
+`VK_DRAW_BATCH=1`, async Wayland present), with `0` panics, `0` halts, `0` SPURS
+job misses, and `0` RSX FIFO resyncs across 324,000+ live Edge Geometry jobs.

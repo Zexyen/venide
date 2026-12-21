@@ -41,6 +41,9 @@ void cellGame_init_from_paramsfo(const char* sfo_path);
 int32_t cellSaveDataListLoad2(uint32_t version, void* setList, void* setBuf,
                               void* funcList, void* funcStat, void* funcFile,
                               uint32_t container, void* userdata);
+int32_t cellSaveDataAutoLoad2(uint32_t version, const char* dirName, uint32_t errDialog,
+                              void* setBuf, void* funcStat, void* funcFile,
+                              uint32_t container, void* userdata);
 void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);
 int  spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
                                uint32_t job_ea, uint32_t job_desc_size);
@@ -322,6 +325,58 @@ static void hle_venide_cellSaveDataListLoad2(ppu_context* ctx)
     if (rc == kCellSaveDataErrNoData) {
         std::printf("[venide/cellSaveData] ListLoad2 NODATA -> CELL_OK (OK_LAST)\n");
         rc = 0;
+    }
+    ctx->gpr[3] = (uint64_t)(int64_t)rc;
+}
+
+/*
+ * cellSaveDataAutoLoad2 (NID 0xFBD5C856):
+ *
+ * When a save directory does not exist yet (isNewData=1), ACV's funcStat
+ * returns CELL_SAVEDATA_CBRESULT_ERR_NODATA (-4). Per Sony PS3 SDK,
+ * cellSaveDataAutoLoad2 must return CELL_SAVEDATA_ERROR_CBRESULT (0x8002B401)
+ * so Dantelion2's decoder (func_01534990) inspects its saved callback error
+ * and initializes default Options (Music/Effects/Voice Volume = 10).
+ * ps3recomp's cellSaveDataAutoLoad2 maps NODATA to CELL_OK (0) for flOw,
+ * which tricked ACV into parsing an uninitialized buffer as a loaded save
+ * (Music=0, Effects=0, Voice=0, Vibration=183), muting the entire game.
+ */
+static void hle_venide_cellSaveDataAutoLoad2(ppu_context* ctx)
+{
+    uint32_t dir_ea = (uint32_t)ctx->gpr[4];
+    const char* dir_name = dir_ea ? (const char*)(vm_base + dir_ea) : "";
+
+    bool has_save = false;
+    if (dir_name[0]) {
+        const char* root = std::getenv("PS3_GAMEDATA_ROOT");
+        char probe[1280];
+        if (root && *root) {
+            std::snprintf(probe, sizeof probe,
+                          "%s/dev_hdd0/home/00000001/savedata/%s/PARAM.SFO",
+                          root, dir_name);
+        } else {
+            std::snprintf(probe, sizeof probe,
+                          "./gamedata/dev_hdd0/home/00000001/savedata/%s/PARAM.SFO",
+                          dir_name);
+        }
+        has_save = venide_path_exists(probe);
+    }
+
+    int32_t rc = cellSaveDataAutoLoad2(
+        (uint32_t)ctx->gpr[3],
+        (const char*)(uintptr_t)dir_ea,
+        (uint32_t)ctx->gpr[5],
+        (void*)(uintptr_t)(uint32_t)ctx->gpr[6],
+        (void*)(uintptr_t)(uint32_t)ctx->gpr[7],
+        (void*)(uintptr_t)(uint32_t)ctx->gpr[8],
+        (uint32_t)ctx->gpr[9],
+        (void*)(uintptr_t)(uint32_t)ctx->gpr[10]);
+
+    constexpr int32_t kCellSaveDataErrCbResult = (int32_t)0x8002B401u;
+    if (!has_save && rc == 0) {
+        std::printf("[venide/cellSaveData] AutoLoad2('%s') NODATA -> ERROR_CBRESULT (0x8002B401)\n",
+                    dir_name);
+        rc = kCellSaveDataErrCbResult;
     }
     ctx->gpr[3] = (uint64_t)(int64_t)rc;
 }
@@ -1306,11 +1361,21 @@ static void hle_venide_cellOskDialogOk(ppu_context* ctx)
  * to dispatch SPU-pushed Edge Geometry jobs via spu_workload_dispatch_job(),
  * and signal CellSpursJobQueueSemaphore on completion.
  * ------------------------------------------------------------------------- */
+extern "C" void spurs_job_set_spu_num(uint32_t n);
+
 static std::mutex              g_jq_mu;
+static std::mutex              g_jq_pop_mu;
 static std::mutex              g_jq_worker_mu;
 static std::condition_variable g_jq_worker_cv;
 static std::atomic<bool>       g_jq_worker_started{false};
 static std::atomic<uint64_t>   g_jq_spu_jobs_run{0};
+static std::atomic<uint64_t>   g_jq_spu_jobs_us{0};
+
+extern "C" void venide_jq_get_perf(uint64_t* jobs_out, uint64_t* us_out)
+{
+    if (jobs_out) *jobs_out = g_jq_spu_jobs_run.load(std::memory_order_relaxed);
+    if (us_out)   *us_out   = g_jq_spu_jobs_us.load(std::memory_order_relaxed);
+}
 
 struct VenideJqSlot {
     bool     active    = false;
@@ -1390,77 +1455,105 @@ static void venide_jq_signal_sem(uint32_t sem_ea)
     }
 }
 
-static void venide_jq_drain_slot(const VenideJqSlot& slot)
+static bool venide_jq_pop_one(const VenideJqSlot& slot,
+                              uint32_t& job_ea_out, uint32_t& sz_job_out,
+                              uint32_t& sem_ea_out, uint16_t& pop_idx_out)
 {
-    if (!slot.active || !slot.jq_ea || !slot.ring_ea || !slot.depth) return;
+    if (!slot.active || !slot.jq_ea || !slot.ring_ea || !slot.depth) return false;
+    std::lock_guard<std::mutex> pop_lk(g_jq_pop_mu);
+
+    uint16_t pop_idx = 0, push_idx = 0;
+    uint8_t  flags   = 0;
+    spu_lockline_lock();
+    pop_idx  = venide_jq_r16(slot.jq_ea + 0x00u);
+    push_idx = venide_jq_r16(slot.jq_ea + 0x02u);
+    flags    = vm_base[slot.jq_ea + 0x07u];
+    spu_lockline_unlock();
+
+    bool push_wrap = (flags & 0x20u) != 0u;
+    bool pop_wrap  = (flags & 0x40u) != 0u;
+    if (pop_idx == push_idx && push_wrap == pop_wrap) return false;
+    if (pop_idx >= slot.depth) return false;
+
+    uint32_t entry_ea = slot.ring_ea + (uint32_t)pop_idx * 8u;
+    uint64_t entry = 0;
+    for (int spin = 0; spin < 200; spin++) {
+        entry = vm_read64(entry_ea);
+        if (entry != 0) break;
+        std::this_thread::yield();
+    }
+    if (entry == 0) return false;
+    vm_write64(entry_ea, 0);
+
+    uint16_t next_pop = (uint16_t)(pop_idx + 1u);
+    bool wrapped = false;
+    if (next_pop >= slot.depth) {
+        next_pop = 0;
+        wrapped = true;
+    }
+    spu_lockline_lock();
+    venide_jq_w16(slot.jq_ea + 0x00u, next_pop);
+    if (wrapped) vm_base[slot.jq_ea + 0x07u] ^= 0x40u;
+    if (spu_coh_is_reserved(slot.jq_ea & ~127u))
+        spu_coh_notify_write(slot.jq_ea & ~127u);
+    spu_lockline_unlock();
+
+    uint32_t sz_code = (uint32_t)((entry & 0xFu) >> 1);
+    job_ea_out  = (uint32_t)(entry & 0xFFFFFFF0ull);
+    sz_job_out  = sz_code ? (sz_code << 7) : 64u;
+    sem_ea_out  = (uint32_t)(entry >> 32) & ~0x7Fu;
+    pop_idx_out = pop_idx;
+    return true;
+}
+
+static bool venide_jq_drain_slot(const VenideJqSlot& slot)
+{
+    bool ran_any = false;
+    static int s_perf = -1;
+    if (s_perf < 0) { const char* e = std::getenv("VENIDE_PERF"); s_perf = (e && *e && *e != '0') ? 1 : 0; }
     for (;;) {
-        uint16_t pop_idx = 0, push_idx = 0;
-        uint8_t  flags   = 0;
-        spu_lockline_lock();
-        pop_idx  = venide_jq_r16(slot.jq_ea + 0x00u);
-        push_idx = venide_jq_r16(slot.jq_ea + 0x02u);
-        flags    = vm_base[slot.jq_ea + 0x07u];
-        spu_lockline_unlock();
-
-        bool push_wrap = (flags & 0x20u) != 0u;
-        bool pop_wrap  = (flags & 0x40u) != 0u;
-        if (pop_idx == push_idx && push_wrap == pop_wrap) break;
-        if (pop_idx >= slot.depth) break;
-
-        uint32_t entry_ea = slot.ring_ea + (uint32_t)pop_idx * 8u;
-        uint64_t entry = 0;
-        for (int spin = 0; spin < 200; spin++) {
-            entry = vm_read64(entry_ea);
-            if (entry != 0) break;
-            std::this_thread::yield();
-        }
-        if (entry == 0) break;
-        vm_write64(entry_ea, 0);
-
-        uint16_t next_pop = (uint16_t)(pop_idx + 1u);
-        bool wrapped = false;
-        if (next_pop >= slot.depth) {
-            next_pop = 0;
-            wrapped = true;
-        }
-        spu_lockline_lock();
-        venide_jq_w16(slot.jq_ea + 0x00u, next_pop);
-        if (wrapped) vm_base[slot.jq_ea + 0x07u] ^= 0x40u;
-        if (spu_coh_is_reserved(slot.jq_ea & ~127u))
-            spu_coh_notify_write(slot.jq_ea & ~127u);
-        spu_lockline_unlock();
-
-        uint32_t job_ea  = (uint32_t)(entry & 0xFFFFFFF0ull);
-        uint32_t sz_code = (uint32_t)((entry & 0xFu) >> 1);
-        uint32_t sz_job  = sz_code ? (sz_code << 7) : 64u;
-        uint32_t sem_ea  = (uint32_t)(entry >> 32) & ~0x7Fu;
+        uint32_t job_ea = 0, sz_job = 0, sem_ea = 0;
+        uint16_t pop_idx = 0;
+        if (!venide_jq_pop_one(slot, job_ea, sz_job, sem_ea, pop_idx)) break;
+        ran_any = true;
 
         uint64_t n = g_jq_spu_jobs_run.fetch_add(1, std::memory_order_relaxed);
-        if (n < 16 || (n % 2000) == 0) {
+        if (n < 16 || (n % 5000) == 0) {
             std::fprintf(stderr,
                 "[venide/jq-spu] run#%llu jq=0x%08X pop=%u job=0x%08X sz=%u sem=0x%08X\n",
                 (unsigned long long)n, slot.jq_ea, pop_idx, job_ea, sz_job, sem_ea);
         }
 
-        venide_jq_run_one_job(job_ea, sz_job);
+        if (s_perf) {
+            auto t0 = std::chrono::steady_clock::now();
+            venide_jq_run_one_job(job_ea, sz_job);
+            auto dt = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            g_jq_spu_jobs_us.fetch_add((uint64_t)dt, std::memory_order_relaxed);
+        } else {
+            venide_jq_run_one_job(job_ea, sz_job);
+        }
         if (sem_ea) venide_jq_signal_sem(sem_ea);
     }
+    return ran_any;
 }
 
-static void venide_jq_worker_loop()
+static void venide_jq_worker_loop(uint32_t worker_id)
 {
+    spurs_job_set_spu_num(worker_id);
     for (;;) {
-        {
-            std::unique_lock<std::mutex> lk(g_jq_worker_mu);
-            g_jq_worker_cv.wait_for(lk, std::chrono::milliseconds(2));
-        }
+        bool ran_any = false;
         for (int i = 0; i < kVenideMaxJq; i++) {
             VenideJqSlot snap;
             {
                 std::lock_guard<std::mutex> lk(g_jq_mu);
                 snap = g_jq_slots[i];
             }
-            if (snap.active) venide_jq_drain_slot(snap);
+            if (snap.active && venide_jq_drain_slot(snap)) ran_any = true;
+        }
+        if (!ran_any) {
+            std::unique_lock<std::mutex> lk(g_jq_worker_mu);
+            g_jq_worker_cv.wait_for(lk, std::chrono::milliseconds(1));
         }
     }
 }
@@ -1473,7 +1566,15 @@ static void venide_jq_ensure_worker()
     }
     bool expected = false;
     if (g_jq_worker_started.compare_exchange_strong(expected, true)) {
-        std::thread(venide_jq_worker_loop).detach();
+        uint32_t nworkers = 3; /* 3 parallel SPU workers: ~15 FPS in Prologue with 0 FIFO resyncs */
+        if (const char* e = std::getenv("VENIDE_JQ_WORKERS"); e && *e) {
+            long v = std::strtol(e, nullptr, 10);
+            if (v >= 1 && v <= 6) nworkers = (uint32_t)v;
+        }
+        std::fprintf(stderr, "[venide/jq] starting %u SPU JobQueue worker(s)\n", nworkers);
+        for (uint32_t w = 0; w < nworkers; w++) {
+            std::thread(venide_jq_worker_loop, w).detach();
+        }
     }
 }
 
@@ -1482,7 +1583,7 @@ static void venide_jq_on_spu_commit(uint32_t line)
     if (!g_jq_worker_started.load(std::memory_order_acquire)) return;
     for (int i = 0; i < kVenideMaxJq; i++) {
         if (g_jq_slots[i].active && (g_jq_slots[i].jq_ea & ~127u) == line) {
-            g_jq_worker_cv.notify_one();
+            g_jq_worker_cv.notify_all();
             return;
         }
     }
@@ -1607,6 +1708,7 @@ extern "C" void venide_hle_register_common(void)
     ps3_hle_register_ctx(0xDB9819F3u, "cellGameDataCheck",           hle_venide_cellGameDataCheck);
     ps3_hle_register_ctx(0x70ACEC67u, "cellGameContentPermit",       hle_venide_cellGameContentPermit);
     ps3_hle_register_ctx(0x1DFBFDD6u, "cellSaveDataListLoad2",       hle_venide_cellSaveDataListLoad2);
+    ps3_hle_register_ctx(0xFBD5C856u, "cellSaveDataAutoLoad2",       hle_venide_cellSaveDataAutoLoad2);
     ps3_hle_register_ctx(0x011EE38Bu, "_cellSpursLFQueueInitialize", hle_venide_cellSpursLFQueueInitialize);
     ps3_hle_register_ctx(0x8A85674Du, "_cellSpursLFQueuePushBody",   hle_venide_cellSpursLFQueuePushBody);
 

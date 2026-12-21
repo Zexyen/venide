@@ -131,7 +131,7 @@ function(venide_add_game_target)
             -Wall -Wextra -Wno-unused-parameter
             -fno-strict-aliasing
             -fwrapv
-            $<$<NOT:$<CONFIG:Debug,Release,RelWithDebInfo,MinSizeRel>>:-O1>
+            $<$<NOT:$<CONFIG:Debug,Release,RelWithDebInfo,MinSizeRel>>:-O2>
         )
     elseif(MSVC)
         target_compile_options(${VG_TARGET} PRIVATE

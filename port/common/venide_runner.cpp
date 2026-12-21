@@ -14,6 +14,9 @@
 #include "venide_hle.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,6 +72,7 @@ int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);
 void     cellGcm_fifo_kick_wait(unsigned ms);
 unsigned cellGcm_flip_request_count(void);
+void     venide_jq_get_perf(uint64_t* jobs_out, uint64_t* us_out);
 }
 
 /* ---------------------------------------------------------------------------
@@ -118,6 +122,9 @@ extern "C" int  rsx_null_backend_pump_messages(void);
  * Frame clock
  * -----------------------------------------------------------------------*/
 static volatile LONG g_frames_presented = 0;
+static std::mutex              g_rsx_ready_mu;
+static std::condition_variable g_rsx_ready_cv;
+static bool                    g_rsx_ready = false;
 
 extern "C" unsigned ppu_boot_frames_presented(void)
 {
@@ -150,12 +157,30 @@ static DWORD WINAPI frame_clock(LPVOID)
     int rsx_ok = (rsx_backend_init(win_w, win_h, title) == 0);
     fprintf(stderr, "[rsx] %s backend init (%ux%u) %s\n", RSX_BACKEND_NAME, win_w, win_h,
             rsx_ok ? "OK -- window open" : "FAILED");
+    {
+        std::lock_guard<std::mutex> lk(g_rsx_ready_mu);
+        g_rsx_ready = true;
+    }
+    g_rsx_ready_cv.notify_all();
 
     unsigned  last_flip = 0;
     ULONGLONG next_tick = GetTickCount64();
+    const bool perf_on = []() {
+        const char* e = getenv("VENIDE_PERF");
+        return e && *e && *e != '0';
+    }();
+    auto perf_t0 = std::chrono::steady_clock::now();
+    uint64_t perf_wait_us = 0, perf_fifo_us = 0, perf_pres_us = 0;
+    unsigned perf_frames0 = 0;
+    uint64_t perf_jq0 = 0, perf_jqus0 = 0;
 
     for (;;) {
+        auto w0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         cellGcm_fifo_kick_wait(4);
+        if (perf_on) {
+            perf_wait_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - w0).count();
+        }
         ULONGLONG now = GetTickCount64();
 
         int fired = 0;
@@ -163,10 +188,22 @@ static DWORD WINAPI frame_clock(LPVOID)
             cellGcmTickVBlank();
             cellGcmTickFlip();
             if (rsx_ok && cellGcm_take_flip_pending()) {
+                auto p0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 present_guest_frame();
+                if (perf_on) {
+                    perf_pres_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - p0).count();
+                }
                 last_flip = cellGcm_flip_request_count();
             }
-            if (rsx_ok) cellGcm_rsx_process_fifo();
+            if (rsx_ok) {
+                auto f0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                cellGcm_rsx_process_fifo();
+                if (perf_on) {
+                    perf_fifo_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - f0).count();
+                }
+            }
             next_tick += 16;
             fired++;
         }
@@ -175,10 +212,22 @@ static DWORD WINAPI frame_clock(LPVOID)
 
         if (rsx_ok) {
             if (cellGcm_take_flip_pending()) {
+                auto p0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 present_guest_frame();
+                if (perf_on) {
+                    perf_pres_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - p0).count();
+                }
                 last_flip = cellGcm_flip_request_count();
             }
-            cellGcm_rsx_process_fifo();
+            {
+                auto f0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                cellGcm_rsx_process_fifo();
+                if (perf_on) {
+                    perf_fifo_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - f0).count();
+                }
+            }
 
             if (rsx_backend_pump() != 0) {
                 rsx_ok = 0;
@@ -187,10 +236,40 @@ static DWORD WINAPI frame_clock(LPVOID)
             }
             unsigned fc = cellGcm_flip_request_count();
             if (fc != last_flip) {
+                auto p0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 present_guest_frame();
+                if (perf_on) {
+                    perf_pres_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - p0).count();
+                }
                 last_flip = fc;
             } else if (fc == 0) {
                 rsx_backend_present();
+            }
+        }
+
+        if (perf_on) {
+            auto tnow = std::chrono::steady_clock::now();
+            double elapsed_s = std::chrono::duration<double>(tnow - perf_t0).count();
+            if (elapsed_s >= 5.0) {
+                unsigned cur_f = (unsigned)g_frames_presented;
+                unsigned df = cur_f - perf_frames0;
+                uint64_t jq_n = 0, jq_us = 0;
+                venide_jq_get_perf(&jq_n, &jq_us);
+                uint64_t djq = jq_n - perf_jq0;
+                uint64_t djqus = jq_us - perf_jqus0;
+                fprintf(stderr,
+                    "[venide/perf] %.1fs: frames=%u (%.1f fps) | fifo=%.0fms present=%.0fms wait=%.0fms | jq=%llu jobs (%.0f us/job, sum=%.0fms)\n",
+                    elapsed_s, df, df / elapsed_s,
+                    perf_fifo_us * 1e-3, perf_pres_us * 1e-3, perf_wait_us * 1e-3,
+                    (unsigned long long)djq,
+                    djq ? (double)djqus / (double)djq : 0.0,
+                    djqus * 1e-3);
+                perf_t0 = tnow;
+                perf_frames0 = cur_f;
+                perf_wait_us = perf_fifo_us = perf_pres_us = 0;
+                perf_jq0 = jq_n;
+                perf_jqus0 = jq_us;
             }
         }
     }
@@ -309,6 +388,35 @@ static void venide_set_default_env(const char* name, const char* value)
 #endif
 }
 
+static void venide_detect_dev_flash(void)
+{
+    const char* cur = getenv("PS3_DEV_FLASH");
+    if (cur && *cur) return;
+
+    const char* candidates[3] = { nullptr, nullptr, nullptr };
+    char buf0[1024], buf1[1024];
+    int n = 0;
+
+    if (const char* hdd0 = getenv("PS3_HDD0_ROOT"); hdd0 && *hdd0) {
+        snprintf(buf0, sizeof buf0, "%s/../dev_flash", hdd0);
+        candidates[n++] = buf0;
+    }
+    if (const char* home = getenv("HOME"); home && *home) {
+        snprintf(buf1, sizeof buf1, "%s/.config/rpcs3/dev_flash", home);
+        candidates[n++] = buf1;
+    }
+
+    for (int i = 0; i < n; i++) {
+        char probe[1280];
+        snprintf(probe, sizeof probe, "%s/sys/external/flashMP3.pic", candidates[i]);
+        if (FILE* f = fopen(probe, "rb")) {
+            fclose(f);
+            venide_set_default_env("PS3_DEV_FLASH", candidates[i]);
+            return;
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
     const VenideGameInfo* game = venide_game_info();
@@ -322,11 +430,19 @@ int main(int argc, char** argv)
     /* Dantelion2 defaults (all overridable via environment):
      * - SPU DMA over GCM put wakes the RSX FIFO walker immediately
      * - 32 KiB segmented ring keeps cellGcmSys's auto-recycler off the SPU ring
-     * - Guest RSX shader translation + visible Vulkan window by default */
-    venide_set_default_env("PS3RECOMP_GCM_SPU_PUT_KICK",  "1");
-    venide_set_default_env("GCM_FIFO_SEGMENT",            "0x8000");
-    venide_set_default_env("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
-    venide_set_default_env("PS3RECOMP_VK_WINDOW",         "1");
+     * - Guest RSX shader translation + batched draws + direct async present
+     * - Interpreter fallback for FMOD's runtime-relocated SPU DSP/MP3 plugins
+     * - Auto-detect dev_flash for flashMP3.pic so FMOD Ex audio initializes */
+    venide_set_default_env("PS3RECOMP_GCM_SPU_PUT_KICK",          "1");
+    venide_set_default_env("GCM_FIFO_SEGMENT",                    "0x8000");
+    venide_set_default_env("PS3RECOMP_VK_GUEST_PROGRAMS",         "1");
+    venide_set_default_env("PS3RECOMP_VK_WINDOW",                 "1");
+    venide_set_default_env("VK_DRAW_BATCH",                       "1");
+    venide_set_default_env("PS3RECOMP_VK_DIRECT_PRESENT",         "1");
+    venide_set_default_env("PS3RECOMP_RSX_PRESENT_THREAD",        "1");
+    venide_set_default_env("PS3RECOMP_RSX_PRESENT_THREAD_DEPTH",  "2");
+    venide_set_default_env("SPU_INTERP_UNLIFTED",                 "1");
+    venide_detect_dev_flash();
 
 #ifdef _WIN32
 #pragma comment(lib, "winmm.lib")
@@ -382,6 +498,13 @@ int main(int argc, char** argv)
     if (auto start = port_extension()->start) start(argv[1]);
     if (port_extension()->stop) std::atexit(port_extension_stop_once);
     CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);
+    /* Wait until the RSX backend & draw engine finish initializing before
+     * starting guest code, otherwise early _cellGcmInitBody / NV4097 setup
+     * FIFO commands can run before rsx_draw_engine_init() is active. */
+    {
+        std::unique_lock<std::mutex> lk(g_rsx_ready_mu);
+        g_rsx_ready_cv.wait(lk, [] { return g_rsx_ready; });
+    }
 
     printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
            entry, STACK_TOP);
