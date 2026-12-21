@@ -296,10 +296,50 @@ index 5b3d235b..1cc1d7a1 100644
  /* Present whatever the frame has recorded, for a host that drives the flip
   * itself rather than through the FIFO's 0xE944. */
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index 6f325854..2c83d3a7 100644
+index 6f325854..a3d09965 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
-@@ -4473,9 +4473,22 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -2000,21 +2000,34 @@ static int vk_create_swapchain(void)
+     VK_CHECK(pvkGetPhysicalDeviceSurfaceFormatsKHR(s_vk.phys, s_vk.surface, &nf, NULL),
+              "vkGetPhysicalDeviceSurfaceFormatsKHR");
+     if (nf == 0) { VK_LOG("surface reports no formats\n"); return -1; }
+-    if (nf > 64) nf = 64;
+-    VkSurfaceFormatKHR fmts[64];
+-    VK_CHECK(pvkGetPhysicalDeviceSurfaceFormatsKHR(s_vk.phys, s_vk.surface, &nf, fmts),
+-             "vkGetPhysicalDeviceSurfaceFormatsKHR");
+-    /* UNORM, not SRGB: the offscreen target holds the guest's values as-is. */
++    VkSurfaceFormatKHR* fmts = (VkSurfaceFormatKHR*)malloc((size_t)nf * sizeof(*fmts));
++    if (!fmts) return -1;
++    VkResult fmt_r = pvkGetPhysicalDeviceSurfaceFormatsKHR(s_vk.phys, s_vk.surface, &nf, fmts);
++    if ((fmt_r != VK_SUCCESS && fmt_r != VK_INCOMPLETE) || nf == 0) {
++        free(fmts);
++        VK_LOG("vkGetPhysicalDeviceSurfaceFormatsKHR failed (VkResult %d)\n", (int)fmt_r);
++        return -1;
++    }
++    /* UNORM + SRGB_NONLINEAR: the offscreen target holds the guest's SDR values as-is
++     * (Wayland HDR compositors advertise >64 format/colorspace pairs including PQ/scRGB). */
+     VkSurfaceFormatKHR fmt = fmts[0];
+     if (nf == 1 && fmts[0].format == VK_FORMAT_UNDEFINED) {
+         fmt.format = VK_FORMAT_B8G8R8A8_UNORM;
++        fmt.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+     } else {
+         static const VkFormat pref[] = { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM };
+         int found = 0;
++        for (size_t k = 0; k < 2 && !found; k++)
++            for (u32 i = 0; i < nf; i++)
++                if (fmts[i].format == pref[k] &&
++                    fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
++                    fmt = fmts[i]; found = 1; break;
++                }
+         for (size_t k = 0; k < 2 && !found; k++)
+             for (u32 i = 0; i < nf; i++)
+                 if (fmts[i].format == pref[k]) { fmt = fmts[i]; found = 1; break; }
+     }
++    free(fmts);
+     VkFormatProperties fp;
+     pvkGetPhysicalDeviceFormatProperties(s_vk.phys, fmt.format, &fp);
+     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+@@ -4473,9 +4486,22 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (!(s_e2.warned & 32u)) { VK_LOG("engine: draw into colour format %d with a pipeline built for %d skipped\n", (int)rt0->fmt, (int)P->rt_fmt); s_e2.warned |= 32u; }
          return;
      }
