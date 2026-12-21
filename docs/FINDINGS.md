@@ -386,3 +386,76 @@ waypoint HUD, locked 30–31 FPS)** with **full live SDL2 audio (BGM, radio voic
 SFX)** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`, `VK_DRAW_BATCH=1`, async
 Wayland present), visually verified with `0` panics, `0` halts, `0` SPURS job
 misses, and `0` RSX FIFO resyncs.
+
+---
+
+## ACVD Bring-Up & Parity (`BLUS31194` Update `01.02`)
+
+*Armored Core: Verdict Day* (`BLUS31194` Update `01.02`, PS3 SDK 4.20) recompiled
+(127,338 PPU functions across 65 chunks + **54 lifted SPU images**: 4 standalone
+SPU ELFs + 21 relocatable PIC overlays including optional local `flashMP3.pic` +
+29 `JOBCRT Ver14` SPURS jobs) and brought up end-to-end into live 3D gameplay on
+Vulkan with full live SDL2 audio (`SPU_INTERP_UNLIFTED=0`).
+
+### ACVD-Specific Fixes
+
+1. **`JOBCRT Ver14` & `+0x60` Job Fingerprints (`scripts/lift_spu_jobs.py`, `engine/tools/spu_lifter.py`, `engine/runtime/spu/spurs_job.c`)**:
+   - PS3 SDK 4.20 bumps embedded SPURS job CRT headers from `JOBCRT Ver13` to
+     `JOBCRT Ver14` (29 binaries in ACVD `EBOOT.elf`, including Edge Geometry
+     `spujob_01` at `0x01B8CC00`, 44,208 B) and dispatches several jobs (e.g.
+     `spujob_18` at `0x01C07180` and `spujob_19` at `0x01C0C200`) with
+     `sizeBinary = payload_size + 0x60` instead of `+ 0x50`. Generalized header
+     detection to `JOBCRT Ver1[0-9]` across the lifter, `spurs_job.c` (`jm_iface`
+     + `.rodata` reuse), and `lift_spu_jobs.py`, and registered `fp50`/`fp40`/`fp60`
+     fingerprints in `games/acvd/spu/jobmods_register.c` (`0` SPURS job misses).
+2. **`cellSaveDataAutoLoad2` `OK_LAST` vs `ERR_NODATA` (`engine/libs/system/cellSaveData.c`, `port/common/venide_hle.cpp`)**:
+   - On first boot, ACVD's existence check (`func_0166BB40`) returns
+     `CELL_SAVEDATA_CBRESULT_OK_LAST (1)` when `isNewData = 1` (unlike Options
+     load, which returns `ERR_NODATA (-4)`). Previously
+     `hle_venide_cellSaveDataAutoLoad2` converted any `!has_save && rc == 0` into
+     `CELL_SAVEDATA_ERROR_CBRESULT (0x8002B401)`, hanging ACVD on a black screen.
+     Exporting `g_cellSaveData_last_stat_cb_result` from `cellSaveData.c` and
+     gating the `0x8002B401` conversion on `g_cellSaveData_last_stat_cb_result < 0`
+     preserves both ACV/ACVD Options `NODATA` handling and ACVD's boot check.
+3. **GPU-Rendered Linear Cubemap Coherence & Mip Pitch (`engine/libs/video/rsx_draw_engine.c`, `engine/libs/video/rsx_texture_layout.c`)**:
+   - ACVD's AC armor shaders (`pipe226`/`pipe228`) sample an RGBM-encoded
+     `32x32` linear environment cubemap (`t8 0:0x02610000`, `fA5`, 3 mips,
+     `6 * 0x1C00 = 0xA800` bytes) generated from an FP16 cubemap
+     (`0:0x0261A800`, `fmt 10`, `6 * 0x3800 = 0x15000` bytes) rendered
+     face-by-face and mip-by-mip into individual 2D RSX render targets, then
+     decode RGBM via `rgb / alpha`. Two engine bugs left `t8` all-zero
+     (`0 / 0 = NaN` -> pure `(0, 0, 0)` black AC armor):
+     - `rsx_texture_mip_chain()` passed `pitch = 0` for mip levels `> 0` instead
+       of keeping the RSX linear row pitch across every mip level (producing
+       face stride `0x2A00` instead of `0x3800` for `0:0x0261A800`).
+     - `rsx_draw_engine.c` did not support `R16G16B16A16F` (`bpp = 8`) in
+       `eng_surface_to_guest()`, did not flush small (`<= 256x256`) dirty VRAM
+       surfaces on 64-slot surface-pool eviction, and did not flush dirty 2D
+       surfaces spanning `[t.offset, t.offset + cspan)` when sampling a cubemap.
+     - Fixing both restores full metallic/painted AC armor shading, specular
+       highlights, and IBL reflections.
+4. **Native Mouse Camera & Arbitrary FPS Hooks (`port/acvd/acvd_hooks.cpp`)**:
+   - Full `BLUS31194` `01.02` parity with `acv_hooks.cpp`: native mouse camera
+     (`AcPadOperator::Update` `0x00A85D38`, `CreateAcMoveController` `0x00ADE140`,
+     `CreateAcCameraAngleCtrl` `0x00ADE3F4`, `AcMoveController::Update`
+     `0x00A9227C`, `AcCameraAngleCtrl::Update` `0x00B488C8` with pitch axis at
+     `+0x04`, `SnipeCameraAngleCtrl::Update` `0x00C5AE10`) plus arbitrary FPS
+     unlock & decoupling (`DLDefaultFlipController_Ps3Gcm` vtable `0x01CFEDF8`
+     forced mode `5` + steady-clock hybrid `WaitVBlank` pacer, `WorldImpl::Update`
+     `0x00A62440` `dt` clamp, and `func_01103B00` 5-frame grace window via direct
+     cross-TOC call to `func_00281F08`). Shared GCC 4.20 `.sdata2` TOC constants
+     are intentionally left untouched.
+
+### Verified Milestone State (ACVD `BLUS31194` `01.02`)
+
+Cold boot -> PSN Notice / Offline flow -> 3D background (`o4173`) -> ACV save
+import/new-data setup -> Welcome -> Setup -> Emblem (`PAINT2014`) -> Pilot Name
+OSK (`Raven`) -> Save creation (`DESIGN`/`CUSMAP`/`UNAC`/`SSIMAGE`/`VSLOG`) ->
+Basic Controls Tutorial (`m3300` highway mission) -> **Live Playable 3D Gameplay
+(`m3300`, fully shaded & painted player Armored Core with metallic specular
+highlights, buildings, highway overpass/signs, vehicles, reticle & `Route` HUD)**
+at **locked 60.0 FPS** (`VENIDE_FPS_LIMIT=60`, `WorldImpl::Update 60.0 Hz`,
+`sim_time = 5.00–5.02 s` per `5.0 s` wall clock, `~660K–681K` Edge Geometry jobs
+/ 5 s at **26–29 us/job**) with **live SDL2 audio (`0.31–0.57` peaks,
+`SPU_INTERP_UNLIFTED=0`)**, `0` panics, `0` halts, `0` SPURS job misses, and `0`
+RSX FIFO resyncs.

@@ -45,6 +45,7 @@ int32_t cellSaveDataListLoad2(uint32_t version, void* setList, void* setBuf,
 int32_t cellSaveDataAutoLoad2(uint32_t version, const char* dirName, uint32_t errDialog,
                               void* setBuf, void* funcStat, void* funcFile,
                               uint32_t container, void* userdata);
+extern int32_t g_cellSaveData_last_stat_cb_result;
 int32_t cellPadGetData(uint32_t port_no, void* data);
 int32_t cellKbGetData(uint32_t port_no, void* data);
 void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);
@@ -368,6 +369,7 @@ static void hle_venide_cellSaveDataAutoLoad2(ppu_context* ctx)
         has_save = venide_path_exists(probe);
     }
 
+    g_cellSaveData_last_stat_cb_result = 0;
     int32_t rc = cellSaveDataAutoLoad2(
         (uint32_t)ctx->gpr[3],
         (const char*)(uintptr_t)dir_ea,
@@ -379,9 +381,9 @@ static void hle_venide_cellSaveDataAutoLoad2(ppu_context* ctx)
         (void*)(uintptr_t)(uint32_t)ctx->gpr[10]);
 
     constexpr int32_t kCellSaveDataErrCbResult = (int32_t)0x8002B401u;
-    if (!has_save && rc == 0) {
-        std::printf("[venide/cellSaveData] AutoLoad2('%s') NODATA -> ERROR_CBRESULT (0x8002B401)\n",
-                    dir_name);
+    if (!has_save && rc == 0 && g_cellSaveData_last_stat_cb_result < 0) {
+        std::printf("[venide/cellSaveData] AutoLoad2('%s') cbResult=%d -> ERROR_CBRESULT (0x8002B401)\n",
+                    dir_name, g_cellSaveData_last_stat_cb_result);
         rc = kCellSaveDataErrCbResult;
     }
     ctx->gpr[3] = (uint64_t)(int64_t)rc;
