@@ -150,7 +150,7 @@ void apply_settings_to_env(const std::map<std::string, std::string>& s)
     if (auto* fs_val = get("fullscreen"); fs_val && is_on(*fs_val))
         set_env_default("PS3RECOMP_FULLSCREEN", "1");
     if (auto* fp = get("flip_pacing"))
-        set_env_default("PS3RECOMP_GCM_FLIP_PACING", is_on(*fp) ? "1" : "0");
+        set_env_default("PS3RECOMP_GCM_FLIP_PACING", is_on(*fp) ? "adaptive" : "0");
     if (auto* gs = get("guest_shaders"))
         set_env_default("PS3RECOMP_VK_GUEST_PROGRAMS", is_on(*gs) ? "1" : "0");
     if (auto* dp = get("direct_present"); dp && is_on(*dp))

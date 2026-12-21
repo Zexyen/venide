@@ -338,36 +338,32 @@ SFX) across Title (`0.53` peak), Setup (`0.49` peak), and live 3D Prologue `m029
 (`0.35–0.52` peaks across 8,100+ non-zero 8 KiB PCM blocks, 4 blocks buffered
 ahead, real SDL2 audio output).
 
-### Performance Optimizations
+### Performance Optimizations (6–7 FPS -> Locked 30 FPS on Live Prologue `m0299`)
 
-| Change | Location | Impact |
-| --- | --- | --- |
-| **Batched Vulkan Draws & Async Present Defaults** (`VK_DRAW_BATCH=1`, `PS3RECOMP_VK_DIRECT_PRESENT=1`, `PS3RECOMP_RSX_PRESENT_THREAD=1`, depth `2`) | `port/common/venide_runner.cpp`, `scripts/build_venide.py` | Eliminates per-draw Vulkan submits and moves Wayland swapchain acquire/present off the RSX FIFO thread (`stage_ms avg ~0.04 ms`). |
-| **Batched Color Snapshots, Texture Transitions, Deferred Snapshot Release & Monotonic Scratch Depth** | `engine/libs/video/rsx_vulkan_backend.c` | Batches `vk_eng_color_snapshot()` and `vk_eng_texture_create()` layout barriers into the active command buffer, defers feedback snapshot destruction until `vk_eng_flush()` (~2x fewer Vulkan submits), and eliminates `1280x720 <-> 1024x1024` scratch depth reallocation every frame. |
-| **Parallel `cellSpursJq` Worker Pool (3 workers)** | `port/common/venide_hle.cpp` | Runs `EdgeGeometry_JobQueue` (`spujob_01_at_01A25580`, 650–1,500 jobs/frame) across 3 concurrent SPU workers (configurable via `VENIDE_JQ_WORKERS=1..6`, each with its own SPU ID and atomic ring pop). 3 workers achieves peak throughput with `0` FIFO resyncs (4+ triggers lockline contention on the heaviest street view). |
-| **Low-Overhead SPURS Job Context + 64-Slot Fingerprint Cache + Lock-Free Fast-Paths** | `engine/runtime/spu/spurs_job.c`, `spu_workload.c`, `spu_coherency.c`, `spu_channels.c` | Replaces per-job `calloc(256 KiB)` + 2x `memcpy(256 KiB)` + `memset(266 KiB)` with a thread-local `s_job_ctx` (~5 KiB selective zeroing), bumps the SPU fingerprint cache from 8 to 64 slots (covering all 28 SPURS job binaries), and skips mutexes on unreserved lines/channels. |
-| **`-O2` Lifted PPU Codegen** | `cmake/VenideGame.cmake` | Upgrades default lifted PPU compilation from `-O1` to `-O2`. |
-| **Silenced Per-Frame Log Spam + RSX Startup Barrier + Opt-in `VENIDE_PERF=1`** | `engine/libs/spurs/cellSpurs.c`, `spu_workload.c`, `cellGcmSys.c`, `port/common/venide_runner.cpp` | ~17x log reduction on hot paths, eliminates the early-boot black-screen race before `rsx_backend_init()` finishes, and adds zero-overhead opt-in 5-second FPS/FIFO/JobQueue telemetry. |
+| Area | Key Changes | Location | Impact |
+| --- | --- | --- | --- |
+| **Vulkan Render Pass Coalescing, Target Pool & Zero Depth Readbacks** | Coalesces consecutive draws into one active `VkRenderPass`, expands target/depth pool to 24 slots, adds GPU-side `vk_eng_depth_as_color()` (eliminating CPU depth readbacks), batches color snapshots & texture layout barriers, defers snapshot destruction to `vk_eng_flush()`, and runs async Wayland present (`PS3RECOMP_RSX_PRESENT_THREAD=1`, depth `2`). | `engine/libs/video/rsx_vulkan_backend.c`, `rsx_draw_engine.c`, `port/common/venide_runner.cpp` | `0` depth readbacks per frame, ~10x fewer Vulkan submits, `stage_ms avg ~0.04 ms`. |
+| **RSX Draw Engine & SIMD Vertex Compacting** | Contiguous-page fast FIFO loop (`gcm_rsx_process_fifo_unlocked`), instant RSX FIFO JTS wakeup, direct-indexed `rsx_vertex_remap_build`, VP/FP bytecode caches, batched UBO dirty-tracking, plus SSE4.1 (`FLOAT`/`UNORM8`/`UINT8`/`SNORM16`) and runtime-dispatched hardware F16C `_mm_cvtph_ps` (`HALF` n=2/3/4) in `rsx_vertex_fetch_many`. | `engine/libs/video/cellGcmSys.c`, `rsx_draw_engine.c`, `rsx_vertex_compact.c` | Cuts vertex fetch CPU cost by ~20% across 63M+ vertices / 5 s; `fifo` time ~2.6 s / 5 s (~40% RSX idle headroom). |
+| **SPU Lifter Static Constant Propagation (`--const-rodata` + `leaf_clobbers` + `--merge-chunks`)** | Embeds read-only `.rodata` loads as `spu_const128(...)`, runs forward fixed-point constant-operand propagation across intra-function CFGs and statically proven `leaf_clobbers` across tiny leaf `brsl` helpers, and merges chunks into single C functions (`-DSPU_FAST_CHANNELS` + AVX2/FMA/F16C `-O2`). Folds **100%** of `spu_shufb`s in `spujob_01` hot functions (`func_00008080`: 143/143, `func_000045E0`: 73/73, `func_00000B60`: 38/38). | `engine/tools/spu_lifter.py`, `build_spu_workloads.py`, `scripts/lift_spu_jobs.py`, `scripts/build_venide.py`, `cmake/VenideGame.cmake` | Shrinks `spujob_01` hot code by 20–31% and drops Edge Geometry execution from ~80+ us/job down to **32 us/job**. |
+| **SPU SIMD Helpers, Exact `SPU_FLOAT_RZ` Fast Path & Inline Fast Channels** | AVX2+FMA `spu_helpers.h` + exact 7-instruction `_mm_mul_ps` `SPU_FLOAT_RZ` fast path with branchless `f64x4` fixups and 2-instruction `zero-product` bypass, word-aligned `spu_shlqbyi`/`spu_rotqbyi`, SIMD `spu_gb*`/`spu_fsm*`, inline `-DSPU_FAST_CHANNELS` (`MFC_LSA/EAH/EAL/Size/TagID/WrTagMask/WrTagUpdate`, `MFC_RdTagStat/RdTagMask/RdAtomicStat`), and `spu_float_mode_pin_thread()`. | `engine/runtime/spu/spu_helpers.h`, `cmake/VenideGame.cmake` | Eliminates `spu__x8_rz_fm_fix` and `spu_rdch` from CPU profile; halves `spu_wrch` overhead. |
+| **Parallel 4-Worker `cellSpursJq` Pool & Self-Verifying `JOBCRT Ver13` `.text`/`.rodata` Reuse** | 4-worker `EdgeGeometry_JobQueue` pool (`VENIDE_JQ_WORKERS=4`, matching `DLSpursManager`'s `nSpus=4` Edge rings) with lock-free `raw0` entry peek before `g_jq_pop_mu`, 4-qword spot signature in `spu_workload_dispatch_job`, thread-local `s_job_ctx` preserving `dcache_id`/`coh_listed`, and post-run `memcmp`-verified skip-copy of immutable `[0x220..ro_hi)` (~1.3 KiB restored vs 44.1 KiB). | `port/common/venide_hle.cpp`, `engine/runtime/spu/spurs_job.c`, `spu_workload.c` | Sustains 400,000+ Edge Geometry jobs / 5 s (~2,580 jobs/frame) at **32 us/job** with `0` FIFO resyncs. |
+| **Lock-Free SPU/PPU Coherency, `spu_ch_wake` Dekker Fast Path & Interpreter Page Bitmap** | Enables `--resv-open-count` (`PS3RECOMP_PPU_RESV_OPEN_COUNT=1`) and `PS3RECOMP_SPU_LIVE_HOLDERS=1`, adds Dekker `ch_waiters` fast path in `spu_ch_wake()` (eliminating `pthread_rwlock` + `pthread_cond_broadcast` while holding `spu_lockline_lock()`), short spin before `clock_gettime` in `spu_lockline_lock()`, 64-bit bloom filter in `spu_taskset_line_committed()`, inline `spu_coh_span_reserved()` in `mfc_do_transfer` PUTs, 256-bit lifted-1KB-page fast reject in `spu_interp_run_until()`, and AVX2+FMA PPU VMX (`ppu_vmx.h`). | `engine/runtime/spu/spu_channels.c`, `spu_coherency.c`, `spu_coh_bitmap.h`, `spu_dma.h`, `spu_interp.c`, `spu_workload.c`, `engine/runtime/ppu/ppu_vmx.h` | Cuts `coh_resv` 3x, eliminates lock-line contention spikes, and eliminates per-instruction `spu_lifted_lookup` overhead in FMOD's interpreted PIC DSP. |
+| **Adaptive Flip Pacing & Quiet Non-TTY Logging (`PS3_VERBOSE=0`)** | Defaults `PS3RECOMP_GCM_FLIP_PACING=adaptive`, `GCM_HANDLER_THREAD=1`, `PS3RECOMP_USLEEP_SPIN_US=64`, and `PS3_VERBOSE=0` (avoiding `ps3_log_verbose()`'s non-TTY stderr firehose that previously spammed ~157k `fprintf`+`fflush` calls/sec across one `FILE` lock when launched from GUI/Steam/pipes). | `port/common/venide_runner.cpp`, `port/launcher/venide_main.cpp`, `scripts/build_venide.py` | Prevents 48 ms frame quantization snaps and eliminates `stderr->_lock` serialization (log drops from 190 MB -> 805 KB). |
 
-**Measured Performance (ACV `BLUS30516` `01.03`, Vulkan Guest Shaders on RADV RX 9070 XT):**
-- **Menus / Title / Setup:** **65–73 FPS** (60 FPS paced on Wayland swapchain, `fifo` ~25 ms / 5 s, `0` drops).
-- **Live 3D Prologue (`m0299`):** Improved from **~1.8 FPS** (1 serial worker, unbatched Vulkan, `-O1`) to **12.2–14.8 FPS** (~7x–8x speedup, `0` FIFO resyncs).
-
-**Remaining Headroom Toward Locked 30 FPS:**
-1. **`rsx_draw_engine.c` CPU & Remaining Submits (~2.1 s / 5 s in `fifo`)**: CPU `dc_fetch` + `sink_bind_textures` (~1.1 s / 5 s) and remaining synchronous `vk_submit_and_wait()` calls (~0.7 s / 5 s).
-2. **Edge Geometry SPU Job (`spujob_01_at_01A25580`)**: ~10 s CPU / 5 s across 3 worker threads (~650–1,500 jobs/frame).
-3. **Lifting Hot FMOD PIC DSP Plugins (`spu_lifter.py --reloc` + `spu_overlay_register_sig`)**: Lifting the 2 hottest runtime-relocated FMOD plugins (`LS 0x1C458` and `0x14800..0x16200`) would cut FMOD SPU mixer cost from ~4–6 ms/block (~40M interpreter steps/s) to <0.3 ms/block and eliminate occasional `LIBAUDIO DROPOUT` glitches during heavy loading spikes.
+**Measured Performance (ACV `BLUS30516` `01.03`, Ryzen 7 7800X3D + RADV RX 9070 XT, Vulkan Guest Shaders + Live SDL2 Audio, `PS3_VERBOSE=0`):**
+- **Menus / Title / Setup:** **60+ FPS** (`62.4–62.6 fps` paced on Wayland swapchain, `fifo` ~230 ms / 5 s).
+- **Prologue Intro Cutscene (`m0299`):** **30.2–31.8 FPS** (up from ~10–12 FPS baseline).
+- **Live Playable 3D Prologue Street (`m0299`):** **30.6–31.4 FPS** across 5 consecutive 5-second windows (`153–157 frames/5s`, **31.2 FPS** steady — locked to ACV's 30 FPS / 32 ms vblank cap, up from **~1.8 FPS** initial and **6–7 FPS** previous commit; `~404K` Edge Geometry jobs / 5 s at **32 us/job**, `65.9M` vertices / 5 s, `~2.0 s / 5 s` RSX idle headroom, `0` FIFO resyncs).
 
 ### Verified Milestone State (ACV `BLUS30516` `01.03`)
 
 Cold boot -> Logos -> Autosave -> `NewGameLoad` -> Welcome -> Setup -> Emblem ->
 Pilot Name OSK (`Raven`) -> Opening Movie (`acv_opening.pam`) -> `Ac4SortieScene`
 (3,500+ DCX jobs, 23 AC paint bakes, `m0299`/`m0100`, 60+ 3D objects, `e5020`,
-`o1663`) -> **Full 3D Prologue Intro Cutscene (`m0299`, textured transport
-helicopter, skyscrapers, banners, fire/smoke, clouds)** -> **Basic Movement
-Tutorial (dismissable)** -> **Live Playable 3D Prologue (`Head for the
-rendezvous point.`, textured & lit player Armored Core, 3D city street,
-semi-truck, billboards, 3D `Route` waypoint HUD)** with **full live audio (BGM,
-radio voice, SFX)** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`,
-`VK_DRAW_BATCH=1`, async Wayland present), with `0` panics, `0` halts, `0` SPURS
-job misses, and `0` RSX FIFO resyncs across 324,000+ live Edge Geometry jobs.
+`o1663`) -> **Full 3D Prologue Intro Cutscene (`m0299`, 30–31 FPS)** -> **Basic
+Movement Tutorial (dismissable)** -> **Live Playable 3D Prologue (`m0299` city
+street, textured & lit player Armored Core, semi-truck, billboards, 3D `Route`
+waypoint HUD, locked 30–31 FPS)** with **full live SDL2 audio (BGM, radio voice,
+SFX)** on Vulkan (`PS3RECOMP_VK_GUEST_PROGRAMS=1`, `VK_DRAW_BATCH=1`, async
+Wayland present), visually verified with `0` panics, `0` halts, `0` SPURS job
+misses, and `0` RSX FIFO resyncs.

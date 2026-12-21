@@ -101,6 +101,8 @@ def lift_all(eboot_elf: Path, spu_dir: Path, game_id: str, id_base: int, reg_onl
                 "--base", "0",
                 "--auto-functions", str(elf_path),
                 "--extra-funcs", "0x0",
+                "--merge-chunks",
+                "--const-rodata",
                 "--symbol-prefix", prefix,
                 "--output", str(out_dir),
             ]

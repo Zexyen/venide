@@ -159,6 +159,7 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
         "--functions", str(funcs_json),
         "--hle-stubs", str(imports_json),
         "--chunks", str(args.chunks),
+        "--resv-open-count",
         "--output", str(rdir),
     ]
     if binfo.get("code_end"):
@@ -179,6 +180,8 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
             "--register-fn", f"venide_{game_id}_spu_register_all",
             "--constructor",
             "--title", f"venide_{game_id}",
+            "--merge-chunks",
+            "--const-rodata",
             "--allow-partial",
         ])
         run_cmd([
@@ -249,6 +252,7 @@ def step_run(game_id: str, args: argparse.Namespace) -> None:
                 env["PS3_DEV_FLASH"] = str(cand)
                 break
     env.setdefault("PS3RECOMP_GCM_SPU_PUT_KICK", "1")
+    env.setdefault("PS3RECOMP_GCM_PPU_PUT_KICK", "1")
     env.setdefault("GCM_FIFO_SEGMENT", "0x8000")
     env.setdefault("PS3RECOMP_VK_GUEST_PROGRAMS", "1")
     env.setdefault("PS3RECOMP_VK_WINDOW", "1")
@@ -257,6 +261,14 @@ def step_run(game_id: str, args: argparse.Namespace) -> None:
     env.setdefault("PS3RECOMP_RSX_PRESENT_THREAD", "1")
     env.setdefault("PS3RECOMP_RSX_PRESENT_THREAD_DEPTH", "2")
     env.setdefault("SPU_INTERP_UNLIFTED", "1")
+    env.setdefault("SPU_FLOAT_RZ", "1")
+    env.setdefault("SPU_MFC_LOOKUP_CACHE", "1")
+    env.setdefault("PS3RECOMP_SPU_LIVE_HOLDERS", "1")
+    env.setdefault("PS3RECOMP_PPU_RESV_OPEN_COUNT", "1")
+    env.setdefault("PS3RECOMP_USLEEP_SPIN_US", "64")
+    env.setdefault("PS3RECOMP_GCM_FLIP_PACING", "adaptive")
+    env.setdefault("PS3_VERBOSE", "0")
+    env.setdefault("GCM_HANDLER_THREAD", "1")
 
     run_cmd([str(launcher), game_id, str(elf)], env=env)
 

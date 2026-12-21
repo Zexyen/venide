@@ -1368,13 +1368,37 @@ static std::mutex              g_jq_pop_mu;
 static std::mutex              g_jq_worker_mu;
 static std::condition_variable g_jq_worker_cv;
 static std::atomic<bool>       g_jq_worker_started{false};
+static std::atomic<uint64_t>   g_jq_epoch{0};
+static std::atomic<int>        g_jq_waiters{0};
+static std::atomic<int>        g_jq_slot_count{0};
 static std::atomic<uint64_t>   g_jq_spu_jobs_run{0};
 static std::atomic<uint64_t>   g_jq_spu_jobs_us{0};
+
+static inline void venide_cpu_pause()
+{
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#endif
+}
+
+static std::atomic<uint64_t> g_jq_qdepth_sum{0};
+static std::atomic<uint64_t> g_jq_qdepth_max{0};
+static std::atomic<int>      g_jq_in_flight{0};
+static std::atomic<uint64_t> g_jq_in_flight_sum{0};
 
 extern "C" void venide_jq_get_perf(uint64_t* jobs_out, uint64_t* us_out)
 {
     if (jobs_out) *jobs_out = g_jq_spu_jobs_run.load(std::memory_order_relaxed);
     if (us_out)   *us_out   = g_jq_spu_jobs_us.load(std::memory_order_relaxed);
+}
+
+extern "C" void venide_jq_get_qstats(uint64_t* qsum, uint64_t* qmax, uint64_t* ifsum)
+{
+    if (qsum)  *qsum  = g_jq_qdepth_sum.exchange(0, std::memory_order_relaxed);
+    if (qmax)  *qmax  = g_jq_qdepth_max.exchange(0, std::memory_order_relaxed);
+    if (ifsum) *ifsum = g_jq_in_flight_sum.exchange(0, std::memory_order_relaxed);
 }
 
 struct VenideJqSlot {
@@ -1390,11 +1414,6 @@ struct VenideJqSlot {
 static constexpr int kVenideMaxJq = 16;
 static VenideJqSlot g_jq_slots[kVenideMaxJq];
 
-static inline uint16_t venide_jq_r16(uint32_t a)
-{
-    const uint8_t* p = vm_base + a;
-    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
-}
 static inline uint32_t venide_jq_r32(uint32_t a)
 {
     const uint8_t* p = vm_base + a;
@@ -1455,35 +1474,66 @@ static void venide_jq_signal_sem(uint32_t sem_ea)
     }
 }
 
+static inline void venide_jq_read_hdr(uint32_t jq_ea, uint16_t& pop_idx, uint16_t& push_idx, uint8_t& flags)
+{
+    uint64_t hdr = __atomic_load_n(reinterpret_cast<const uint64_t*>(vm_base + jq_ea), __ATOMIC_ACQUIRE);
+    pop_idx  = (uint16_t)(((hdr & 0xFFu) << 8) | ((hdr >> 8) & 0xFFu));
+    push_idx = (uint16_t)((((hdr >> 16) & 0xFFu) << 8) | ((hdr >> 24) & 0xFFu));
+    flags    = (uint8_t)(hdr >> 56);
+}
+
 static bool venide_jq_pop_one(const VenideJqSlot& slot,
                               uint32_t& job_ea_out, uint32_t& sz_job_out,
                               uint32_t& sem_ea_out, uint16_t& pop_idx_out)
 {
     if (!slot.active || !slot.jq_ea || !slot.ring_ea || !slot.depth) return false;
+
+    /* Fast lock-free emptiness + entry-landed check before taking g_jq_pop_mu.
+     * The SPU pusher commits push_idx via PUTLLC before DMAing the 8-byte ring
+     * entry, so checking entry_ptr before locking prevents a worker from holding
+     * g_jq_pop_mu (or calling sched_yield under it) while the DMA is in flight. */
+    {
+        uint16_t pi = 0, pui = 0;
+        uint8_t  fl = 0;
+        venide_jq_read_hdr(slot.jq_ea, pi, pui, fl);
+        if (pi == pui && ((fl & 0x20u) != 0u) == ((fl & 0x40u) != 0u)) return false;
+        if (pi >= slot.depth) return false;
+        uint64_t raw0 = __atomic_load_n(
+            reinterpret_cast<const uint64_t*>(vm_base + slot.ring_ea + (uint32_t)pi * 8u),
+            __ATOMIC_ACQUIRE);
+        if (raw0 == 0) return false;
+    }
+
     std::lock_guard<std::mutex> pop_lk(g_jq_pop_mu);
 
     uint16_t pop_idx = 0, push_idx = 0;
     uint8_t  flags   = 0;
-    spu_lockline_lock();
-    pop_idx  = venide_jq_r16(slot.jq_ea + 0x00u);
-    push_idx = venide_jq_r16(slot.jq_ea + 0x02u);
-    flags    = vm_base[slot.jq_ea + 0x07u];
-    spu_lockline_unlock();
+    venide_jq_read_hdr(slot.jq_ea, pop_idx, push_idx, flags);
 
     bool push_wrap = (flags & 0x20u) != 0u;
     bool pop_wrap  = (flags & 0x40u) != 0u;
     if (pop_idx == push_idx && push_wrap == pop_wrap) return false;
     if (pop_idx >= slot.depth) return false;
 
+    /* Use a single atomic 64-bit load/store so we never tear the 8-byte ring
+     * entry (job_ea in low 32 bits, sem_ea in high 32). If the next slot's DMA
+     * has not landed yet, release g_jq_pop_mu immediately and let the caller
+     * retry rather than yielding while holding the mutex. */
     uint32_t entry_ea = slot.ring_ea + (uint32_t)pop_idx * 8u;
-    uint64_t entry = 0;
-    for (int spin = 0; spin < 200; spin++) {
-        entry = vm_read64(entry_ea);
-        if (entry != 0) break;
-        std::this_thread::yield();
-    }
-    if (entry == 0) return false;
-    vm_write64(entry_ea, 0);
+    uint64_t* entry_ptr = reinterpret_cast<uint64_t*>(vm_base + entry_ea);
+    uint64_t raw = __atomic_load_n(entry_ptr, __ATOMIC_ACQUIRE);
+    if (raw == 0) return false;
+    uint64_t entry = __builtin_bswap64(raw);
+    if ((entry & 0xFFFFFFF0ull) == 0) return false;
+
+    uint32_t qd = (push_idx >= pop_idx) ? (uint32_t)(push_idx - pop_idx)
+                                        : (uint32_t)(slot.depth - pop_idx + push_idx);
+    if (qd == 0 && push_wrap != pop_wrap) qd = slot.depth;
+    g_jq_qdepth_sum.fetch_add(qd, std::memory_order_relaxed);
+    uint64_t pm = g_jq_qdepth_max.load(std::memory_order_relaxed);
+    if (qd > pm) g_jq_qdepth_max.store(qd, std::memory_order_relaxed);
+
+    __atomic_store_n(entry_ptr, 0ull, __ATOMIC_RELEASE);
 
     uint16_t next_pop = (uint16_t)(pop_idx + 1u);
     bool wrapped = false;
@@ -1506,6 +1556,10 @@ static bool venide_jq_pop_one(const VenideJqSlot& slot,
     return true;
 }
 
+extern "C" int  cellGcm_fifo_is_parked(void);
+extern "C" void cellGcm_fifo_kick_notify(void);
+extern "C" void spu_float_mode_pin_thread(void);
+
 static bool venide_jq_drain_slot(const VenideJqSlot& slot)
 {
     bool ran_any = false;
@@ -1525,36 +1579,75 @@ static bool venide_jq_drain_slot(const VenideJqSlot& slot)
         }
 
         if (s_perf) {
+            int infl = g_jq_in_flight.fetch_add(1, std::memory_order_relaxed) + 1;
+            g_jq_in_flight_sum.fetch_add((uint64_t)infl, std::memory_order_relaxed);
             auto t0 = std::chrono::steady_clock::now();
             venide_jq_run_one_job(job_ea, sz_job);
             auto dt = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - t0).count();
+            g_jq_in_flight.fetch_sub(1, std::memory_order_relaxed);
             g_jq_spu_jobs_us.fetch_add((uint64_t)dt, std::memory_order_relaxed);
         } else {
             venide_jq_run_one_job(job_ea, sz_job);
         }
         if (sem_ea) venide_jq_signal_sem(sem_ea);
+        /* Edge Geometry jobs patch RSX JTS (jump-to-self) holes; wake the FIFO
+         * walker immediately if it is parked instead of waiting up to 4 ms. */
+        if (cellGcm_fifo_is_parked()) cellGcm_fifo_kick_notify();
     }
     return ran_any;
+}
+
+static bool venide_jq_any_pending(int nslots)
+{
+    for (int i = 0; i < nslots; i++) {
+        const VenideJqSlot& s = g_jq_slots[i];
+        if (!s.active || !s.jq_ea) continue;
+        uint16_t pi = 0, pui = 0;
+        uint8_t  fl = 0;
+        venide_jq_read_hdr(s.jq_ea, pi, pui, fl);
+        if (pi != pui || ((fl & 0x20u) != 0u) != ((fl & 0x40u) != 0u)) return true;
+    }
+    return false;
 }
 
 static void venide_jq_worker_loop(uint32_t worker_id)
 {
     spurs_job_set_spu_num(worker_id);
+    /* Dedicated SPU-only worker thread: pin MXCSR to RZ+FTZ+DAZ once so
+     * spu_run_with_halt skips stmxcsr/ldmxcsr on every Edge Geometry job. */
+    spu_float_mode_pin_thread();
+    auto last_active = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    unsigned idle_spins = 0;
     for (;;) {
+        uint64_t seen_epoch = g_jq_epoch.load(std::memory_order_acquire);
+        int nslots = g_jq_slot_count.load(std::memory_order_acquire);
         bool ran_any = false;
-        for (int i = 0; i < kVenideMaxJq; i++) {
-            VenideJqSlot snap;
-            {
-                std::lock_guard<std::mutex> lk(g_jq_mu);
-                snap = g_jq_slots[i];
-            }
+        for (int i = 0; i < nslots; i++) {
+            const VenideJqSlot snap = g_jq_slots[i];
             if (snap.active && venide_jq_drain_slot(snap)) ran_any = true;
         }
-        if (!ran_any) {
-            std::unique_lock<std::mutex> lk(g_jq_worker_mu);
-            g_jq_worker_cv.wait_for(lk, std::chrono::milliseconds(1));
+        if (ran_any) {
+            last_active = std::chrono::steady_clock::now();
+            idle_spins = 0;
+            continue;
         }
+        /* Poll briefly without hitting clock_gettime on every iteration, then
+         * park cleanly on the CV so idle workers do not contend with spu_0001
+         * for SMT execution ports. */
+        if ((++idle_spins & 31u) != 0u ||
+            std::chrono::steady_clock::now() - last_active < std::chrono::microseconds(600)) {
+            for (int p = 0; p < 64; p++) venide_cpu_pause();
+            continue;
+        }
+        idle_spins = 0;
+        std::unique_lock<std::mutex> lk(g_jq_worker_mu);
+        g_jq_waiters.fetch_add(1, std::memory_order_acq_rel);
+        g_jq_worker_cv.wait_for(lk, std::chrono::milliseconds(1), [&]() {
+            return g_jq_epoch.load(std::memory_order_acquire) != seen_epoch ||
+                   venide_jq_any_pending(g_jq_slot_count.load(std::memory_order_acquire));
+        });
+        g_jq_waiters.fetch_sub(1, std::memory_order_acq_rel);
     }
 }
 
@@ -1566,7 +1659,11 @@ static void venide_jq_ensure_worker()
     }
     bool expected = false;
     if (g_jq_worker_started.compare_exchange_strong(expected, true)) {
-        uint32_t nworkers = 3; /* 3 parallel SPU workers: ~15 FPS in Prologue with 0 FIFO resyncs */
+        /* ACV initializes DLSpursManager with nSpus=4, so Edge Geometry keys
+         * per-SPU output rings on spu_num in 0..3. Default to 4 workers (the
+         * exact hardware SPU count) so every spu_num stays in bounds. */
+        unsigned hc = std::thread::hardware_concurrency();
+        uint32_t nworkers = (hc >= 8u) ? 4u : 3u;
         if (const char* e = std::getenv("VENIDE_JQ_WORKERS"); e && *e) {
             long v = std::strtol(e, nullptr, 10);
             if (v >= 1 && v <= 6) nworkers = (uint32_t)v;
@@ -1581,9 +1678,14 @@ static void venide_jq_ensure_worker()
 static void venide_jq_on_spu_commit(uint32_t line)
 {
     if (!g_jq_worker_started.load(std::memory_order_acquire)) return;
-    for (int i = 0; i < kVenideMaxJq; i++) {
+    int nslots = g_jq_slot_count.load(std::memory_order_acquire);
+    for (int i = 0; i < nslots; i++) {
         if (g_jq_slots[i].active && (g_jq_slots[i].jq_ea & ~127u) == line) {
-            g_jq_worker_cv.notify_all();
+            g_jq_epoch.fetch_add(1, std::memory_order_release);
+            if (g_jq_waiters.load(std::memory_order_acquire) > 0) {
+                { std::lock_guard<std::mutex> lk(g_jq_worker_mu); }
+                g_jq_worker_cv.notify_all();
+            }
             return;
         }
     }
@@ -1622,10 +1724,12 @@ static void hle_venide_jq_create(ppu_context* ctx)
         std::lock_guard<std::mutex> lk(g_jq_mu);
         for (int i = 0; i < kVenideMaxJq; i++) {
             if (!g_jq_slots[i].active || g_jq_slots[i].jq_ea == jq_ea) {
-                g_jq_slots[i].active  = true;
                 g_jq_slots[i].jq_ea   = jq_ea;
                 g_jq_slots[i].ring_ea = ring_ea;
                 g_jq_slots[i].depth   = (uint16_t)depth;
+                g_jq_slots[i].active  = true;
+                int cur = g_jq_slot_count.load(std::memory_order_relaxed);
+                if (i + 1 > cur) g_jq_slot_count.store(i + 1, std::memory_order_release);
                 break;
             }
         }

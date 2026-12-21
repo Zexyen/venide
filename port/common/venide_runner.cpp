@@ -73,6 +73,7 @@ void     cellGcm_rsx_process_fifo(void);
 void     cellGcm_fifo_kick_wait(unsigned ms);
 unsigned cellGcm_flip_request_count(void);
 void     venide_jq_get_perf(uint64_t* jobs_out, uint64_t* us_out);
+void     venide_jq_get_qstats(uint64_t* qsum, uint64_t* qmax, uint64_t* ifsum);
 }
 
 /* ---------------------------------------------------------------------------
@@ -211,15 +212,6 @@ static DWORD WINAPI frame_clock(LPVOID)
         if (auto poll = port_extension()->frame_poll) poll();
 
         if (rsx_ok) {
-            if (cellGcm_take_flip_pending()) {
-                auto p0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-                present_guest_frame();
-                if (perf_on) {
-                    perf_pres_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - p0).count();
-                }
-                last_flip = cellGcm_flip_request_count();
-            }
             {
                 auto f0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 cellGcm_rsx_process_fifo();
@@ -234,8 +226,9 @@ static DWORD WINAPI frame_clock(LPVOID)
                 ps3_host_quit("window closed");
                 continue;
             }
-            unsigned fc = cellGcm_flip_request_count();
-            if (fc != last_flip) {
+            const int fp = cellGcm_take_flip_pending();
+            const unsigned fc = cellGcm_flip_request_count();
+            if (fp || fc != last_flip) {
                 auto p0 = perf_on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 present_guest_frame();
                 if (perf_on) {
@@ -258,13 +251,18 @@ static DWORD WINAPI frame_clock(LPVOID)
                 venide_jq_get_perf(&jq_n, &jq_us);
                 uint64_t djq = jq_n - perf_jq0;
                 uint64_t djqus = jq_us - perf_jqus0;
+                uint64_t qsum = 0, qmax = 0, ifsum = 0;
+                venide_jq_get_qstats(&qsum, &qmax, &ifsum);
                 fprintf(stderr,
-                    "[venide/perf] %.1fs: frames=%u (%.1f fps) | fifo=%.0fms present=%.0fms wait=%.0fms | jq=%llu jobs (%.0f us/job, sum=%.0fms)\n",
+                    "[venide/perf] %.1fs: frames=%u (%.1f fps) | fifo=%.0fms present=%.0fms wait=%.0fms | jq=%llu jobs (%.0f us/job, sum=%.0fms, avg_q=%.1f max_q=%llu avg_conc=%.2f)\n",
                     elapsed_s, df, df / elapsed_s,
                     perf_fifo_us * 1e-3, perf_pres_us * 1e-3, perf_wait_us * 1e-3,
                     (unsigned long long)djq,
                     djq ? (double)djqus / (double)djq : 0.0,
-                    djqus * 1e-3);
+                    djqus * 1e-3,
+                    djq ? (double)qsum / (double)djq : 0.0,
+                    (unsigned long long)qmax,
+                    djq ? (double)ifsum / (double)djq : 0.0);
                 perf_t0 = tnow;
                 perf_frames0 = cur_f;
                 perf_wait_us = perf_fifo_us = perf_pres_us = 0;
@@ -434,6 +432,7 @@ int main(int argc, char** argv)
      * - Interpreter fallback for FMOD's runtime-relocated SPU DSP/MP3 plugins
      * - Auto-detect dev_flash for flashMP3.pic so FMOD Ex audio initializes */
     venide_set_default_env("PS3RECOMP_GCM_SPU_PUT_KICK",          "1");
+    venide_set_default_env("PS3RECOMP_GCM_PPU_PUT_KICK",          "1");
     venide_set_default_env("GCM_FIFO_SEGMENT",                    "0x8000");
     venide_set_default_env("PS3RECOMP_VK_GUEST_PROGRAMS",         "1");
     venide_set_default_env("PS3RECOMP_VK_WINDOW",                 "1");
@@ -442,6 +441,14 @@ int main(int argc, char** argv)
     venide_set_default_env("PS3RECOMP_RSX_PRESENT_THREAD",        "1");
     venide_set_default_env("PS3RECOMP_RSX_PRESENT_THREAD_DEPTH",  "2");
     venide_set_default_env("SPU_INTERP_UNLIFTED",                 "1");
+    venide_set_default_env("SPU_FLOAT_RZ",                        "1");
+    venide_set_default_env("SPU_MFC_LOOKUP_CACHE",                "1");
+    venide_set_default_env("PS3RECOMP_SPU_LIVE_HOLDERS",          "1");
+    venide_set_default_env("PS3RECOMP_PPU_RESV_OPEN_COUNT",       "1");
+    venide_set_default_env("PS3RECOMP_USLEEP_SPIN_US",            "64");
+    venide_set_default_env("PS3RECOMP_GCM_FLIP_PACING",           "adaptive");
+    venide_set_default_env("PS3_VERBOSE",                         "0");
+    venide_set_default_env("GCM_HANDLER_THREAD",                  "1");
     venide_detect_dev_flash();
 
 #ifdef _WIN32
