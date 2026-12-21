@@ -1,0 +1,248 @@
+{
+  "tabs": [
+    {
+      "id": "display",
+      "title": "DISPLAY",
+      "rows": [
+        {
+          "key": "resolution",
+          "label": "Window resolution",
+          "kind": "choice",
+          "values": [
+            "720p",
+            "1080p",
+            "1440p",
+            "2160p"
+          ],
+          "labels": [
+            "720p (1280x720)",
+            "1080p (1920x1080)",
+            "1440p (2560x1440)",
+            "4K (3840x2160)"
+          ],
+          "default": "720p",
+          "help": "The host window size for the RSX present backend. 720p matches the PS3 titles' native 1280x720 output."
+        },
+        {
+          "key": "fullscreen",
+          "label": "Fullscreen",
+          "kind": "choice",
+          "values": [
+            "off",
+            "on"
+          ],
+          "labels": [
+            "Off",
+            "On"
+          ],
+          "default": "off",
+          "help": "Open the game in borderless fullscreen instead of a desktop window (PS3RECOMP_FULLSCREEN)."
+        },
+        {
+          "key": "flip_pacing",
+          "label": "Flip pacing",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On",
+            "Off"
+          ],
+          "default": "on",
+          "help": "Pace GCM buffer flips evenly on the host frame clock (PS3RECOMP_GCM_FLIP_PACING)."
+        }
+      ]
+    },
+    {
+      "id": "graphics",
+      "title": "GRAPHICS",
+      "rows": [
+        {
+          "key": "guest_shaders",
+          "label": "Guest RSX shaders",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On",
+            "Off"
+          ],
+          "default": "on",
+          "platforms": [
+            "linux"
+          ],
+          "help": "Translate the game's RSX vertex and fragment programs to SPIR-V on Vulkan (PS3RECOMP_VK_GUEST_PROGRAMS)."
+        },
+        {
+          "key": "direct_present",
+          "label": "Direct present",
+          "kind": "choice",
+          "values": [
+            "off",
+            "on"
+          ],
+          "labels": [
+            "Off",
+            "On"
+          ],
+          "default": "off",
+          "platforms": [
+            "linux"
+          ],
+          "help": "Present the Vulkan render target directly without staging readback (PS3RECOMP_VK_DIRECT_PRESENT)."
+        },
+        {
+          "key": "fps_counter",
+          "label": "FPS telemetry",
+          "kind": "choice",
+          "values": [
+            "off",
+            "on"
+          ],
+          "labels": [
+            "Off",
+            "On"
+          ],
+          "default": "off",
+          "platforms": [
+            "linux"
+          ],
+          "help": "Log guest flip rate and host present rate once a second (PS3RECOMP_VK_FPS)."
+        }
+      ]
+    },
+    {
+      "id": "audio",
+      "title": "AUDIO",
+      "rows": [
+        {
+          "key": "audio",
+          "label": "Audio output",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On",
+            "Off"
+          ],
+          "default": "on",
+          "help": "Enable cellAudio host playback for FMOD Ex music, SFX and voices. Off sets PS3_NO_AUDIO=1."
+        },
+        {
+          "key": "audio_mute",
+          "label": "Mute audio",
+          "kind": "choice",
+          "values": [
+            "off",
+            "on"
+          ],
+          "labels": [
+            "Off",
+            "On"
+          ],
+          "default": "off",
+          "help": "Keep the audio mixer running while muting speaker output (PS3_MUTE=1)."
+        },
+        {
+          "key": "audio_buffer_ms",
+          "label": "Audio buffer",
+          "kind": "slider",
+          "min": 0,
+          "max": 120,
+          "step": 10,
+          "default": "0",
+          "unit": " ms",
+          "help": "Extra cellAudio ring latency in milliseconds (PS3_AUDIO_BUF_MS). 0 uses the runtime default."
+        }
+      ]
+    },
+    {
+      "id": "controls",
+      "title": "CONTROLS",
+      "rows": [
+        {
+          "key": "button_prompts",
+          "label": "Launcher prompts",
+          "kind": "choice",
+          "values": [
+            "auto",
+            "playstation",
+            "xbox",
+            "switch",
+            "keyboard"
+          ],
+          "labels": [
+            "Auto",
+            "PlayStation",
+            "Xbox",
+            "Nintendo Switch",
+            "Keyboard"
+          ],
+          "default": "auto",
+          "help": "Which button icons the launcher shows. Auto switches live between Keyboard, PlayStation, Xbox and Switch."
+        },
+        {
+          "key": "keyboard_pad",
+          "label": "Keyboard as gamepad",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On",
+            "Off"
+          ],
+          "default": "on",
+          "help": "Let keyboard keys drive cellPad port 0 when no controller is connected. Off sets PAD_NO_KEYBOARD=1."
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "title": "SYSTEM",
+      "rows": [
+        {
+          "key": "build_vulkan",
+          "label": "Build Vulkan RSX",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On",
+            "Off (headless)"
+          ],
+          "default": "on",
+          "platforms": [
+            "linux"
+          ],
+          "help": "Compile with PS3RECOMP_RSX_VULKAN=ON when building from ASSEMBLY on Linux."
+        },
+        {
+          "key": "build_spu",
+          "label": "Lift embedded SPUs",
+          "kind": "choice",
+          "values": [
+            "on",
+            "off"
+          ],
+          "labels": [
+            "On (24 SPU ELFs)",
+            "Off"
+          ],
+          "default": "on",
+          "help": "Also lift the 24 embedded SPU images (GCM dispatcher, Edge Zlib, FMOD SPURS) during the lift step."
+        }
+      ]
+    }
+  ],
+  "key_names": {}
+}

@@ -130,14 +130,25 @@ static void present_guest_frame(void)
     InterlockedIncrement(&g_frames_presented);
 }
 
+static uint32_t venide_env_dim(const char* name, uint32_t fallback, uint32_t min_v, uint32_t max_v)
+{
+    const char* s = getenv(name);
+    if (!s || !*s) return fallback;
+    long v = strtol(s, nullptr, 10);
+    if (v < (long)min_v || v > (long)max_v) return fallback;
+    return (uint32_t)v;
+}
+
 static DWORD WINAPI frame_clock(LPVOID)
 {
     const VenideGameInfo* game = venide_game_info();
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = (game && game->title) ? game->title : "Venide";
 
-    int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
-    fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
+    uint32_t win_w = venide_env_dim("VENIDE_WINDOW_WIDTH",  WINDOW_WIDTH,  640, 7680);
+    uint32_t win_h = venide_env_dim("VENIDE_WINDOW_HEIGHT", WINDOW_HEIGHT, 360, 4320);
+    int rsx_ok = (rsx_backend_init(win_w, win_h, title) == 0);
+    fprintf(stderr, "[rsx] %s backend init (%ux%u) %s\n", RSX_BACKEND_NAME, win_w, win_h,
             rsx_ok ? "OK -- window open" : "FAILED");
 
     unsigned  last_flip = 0;

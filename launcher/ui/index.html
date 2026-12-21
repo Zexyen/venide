@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="affogato-token" content="{{TOKEN}}">
+<title>Venide · Affogato Launcher</title>
+<link rel="icon" href="/icon">
+<style>
+@font-face{font-family:"Rajdhani";font-weight:500;src:url(fonts/rajdhani-500.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:600;src:url(fonts/rajdhani-600.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:700;src:url(fonts/rajdhani-700.woff2) format("woff2")}
+
+:root{
+  --bezel:#0a0b0b;
+  --bezel-hi:#1a1c1c;
+  --bezel-lo:#040505;
+  --screen:#060909;
+  --panel:#131b1a;
+  --panel-dim:#181c1c;
+  --panel-sel:#152522;
+  --panel-red:#1b1211;
+  --line:#2b4f48;
+  --line-dim:#252b2b;
+  --line-bright:#499a85;
+  --teal:#46b598;
+  --teal-dim:#51736b;
+  --text:#c6d4d0;
+  --mute:#63726f;
+  --red:#d45344;
+  --red-hi:#e86a56;
+  --red-line:#9e3c30;
+  --red-glow:rgba(212,83,68,.22);
+  --ok:#52c79d;
+  --warn:#d99a4a;
+  --ui:"Rajdhani",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#030404;color:var(--text);font-family:var(--ui);overflow:hidden;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+input{font:inherit;color:inherit}
+:focus{outline:none}
+:focus-visible{outline:1px solid var(--red-hi);outline-offset:1px}
+[data-nav]:focus-visible{outline:none}
+
+/* ---------- 1280x720 cockpit monitor stage */
+.frame{width:1280px;height:720px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transform-origin:center}
+.chassis{
+  position:absolute;inset:0;overflow:hidden;
+  background:linear-gradient(180deg,#0f1111 0%,#090a0a 14%,#080909 86%,#0e1010 100%);
+  border:1px solid #1d2020;
+  box-shadow:0 30px 90px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.04);
+}
+.bezel-svg{position:absolute;inset:0;width:1280px;height:720px;pointer-events:none;z-index:1}
+
+/* Top recessed header bar (Setup / Venide ... > Button Guide) */
+.topbar{
+  position:absolute;left:108px;right:108px;top:46px;height:40px;z-index:5;
+  display:flex;align-items:center;padding:0 18px;
+  background:linear-gradient(180deg,#050606 0%,#0b0d0d 100%);
+  border:1px solid #222626;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.85);
+}
+.topbar-title{font:600 22px/1 var(--ui);letter-spacing:.05em;color:var(--red);margin:0}
+.topbar-sub{margin-left:16px;font:500 13px/1 var(--mono);letter-spacing:.08em;color:#4f5c59;text-transform:uppercase}
+.topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px;font:600 16px/1 var(--ui);letter-spacing:.06em;color:#899492}
+.topbar-right .tri-r{width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:10px solid #4f5857}
+
+/* Inner recessed display glass */
+.crt{
+  position:absolute;left:64px;right:64px;top:98px;bottom:84px;z-index:2;
+  background:
+    radial-gradient(ellipse at 50% 44%,rgba(16,28,26,.45) 0%,rgba(6,9,9,.96) 72%,#040606 100%);
+  border:2px solid #161a1a;
+  box-shadow:inset 0 0 0 1px #020303,inset 0 0 42px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.03);
+  overflow:hidden;
+}
+.crt-grid{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.55}
+.crt-scan{
+  position:absolute;inset:0;pointer-events:none;z-index:20;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);
+  opacity:.55;
+}
+.crt-vign{
+  position:absolute;inset:0;pointer-events:none;z-index:21;
+  background:radial-gradient(ellipse at center,transparent 62%,rgba(0,0,0,.55) 100%);
+}
+
+/* Bottom recessed status bar */
+.botbar{
+  position:absolute;left:108px;right:108px;bottom:34px;height:36px;z-index:5;
+  display:flex;align-items:center;gap:18px;padding:0 16px;
+  background:linear-gradient(180deg,#050606 0%,#0b0d0d 100%);
+  border:1px solid #222626;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.85);
+}
+.band-text{
+  flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font:600 17px/1 var(--ui);letter-spacing:.04em;color:var(--red);
+}
+.botbar.bad{border-color:var(--red-line)}
+.botbar.bad .band-text{color:var(--red-hi)}
+.hints{display:flex;align-items:center;gap:16px;flex:none}
+.hint{display:flex;align-items:center;gap:6px;font:600 13px/1 var(--ui);letter-spacing:.1em;color:#8c9896;text-transform:uppercase}
+button.hint:hover span{color:var(--text)}
+.gl{width:19px;height:19px;flex:none}
+
+/* Screens inside .crt */
+.screen{position:absolute;inset:0;display:none;z-index:4}
+.screen.on{display:block;animation:crtin .18s ease-out}
+@keyframes crtin{from{opacity:0}to{opacity:1}}
+
+/* ---------- ACV framed tactical panel + corner L-brackets */
+.tbox{
+  position:relative;
+  background:
+    radial-gradient(rgba(255,255,255,.03) 1px,transparent 0) 0 0 / 3px 3px,
+    linear-gradient(180deg,rgba(20,31,30,.72) 0%,rgba(14,22,21,.78) 100%);
+  border:1px solid var(--line);
+  box-shadow:inset 0 0 24px rgba(0,0,0,.45);
+}
+.tbox::before,.tbox::after,.tbox > .brk::before,.tbox > .brk::after{
+  content:"";position:absolute;width:8px;height:8px;pointer-events:none;
+}
+.tbox::before{top:-5px;left:-5px;border-top:1px solid var(--line-bright);border-left:1px solid var(--line-bright)}
+.tbox::after{top:-5px;right:-5px;border-top:1px solid var(--line-bright);border-right:1px solid var(--line-bright)}
+.tbox > .brk{position:absolute;inset:0;pointer-events:none}
+.tbox > .brk::before{bottom:-5px;left:-5px;border-bottom:1px solid var(--line-bright);border-left:1px solid var(--line-bright)}
+.tbox > .brk::after{bottom:-5px;right:-5px;border-bottom:1px solid var(--line-bright);border-right:1px solid var(--line-bright)}
+
+/* Small square bullet & micro-stencil */
+.sq{display:inline-block;width:7px;height:7px;background:var(--teal-dim);flex:none;margin-right:10px;vertical-align:1px}
+.micro{font:500 8px/1.25 var(--mono);letter-spacing:.12em;color:rgba(70,181,152,.36);text-transform:uppercase;pointer-events:none}
+
+/* ---------- ACV menu / option rows (flat dark steel bars, framed teal on selection) */
+.tlist{display:flex;flex-direction:column;gap:5px}
+.trow{
+  position:relative;width:100%;height:42px;display:flex;align-items:center;padding:0 16px;
+  background:rgba(24,29,29,.84);
+  border:1px solid #262c2c;
+  font:600 18px/1 var(--ui);letter-spacing:.05em;color:var(--teal-dim);
+  transition:background .08s,border-color .08s,color .08s;
+}
+.trow .sq{background:#3a4a47}
+.trow .sub{margin-left:12px;font:500 14px/1 var(--ui);letter-spacing:.04em;color:#556360;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trow .val{margin-left:auto;padding-left:14px;flex:none;white-space:nowrap;font:600 16px/1 var(--ui);letter-spacing:.05em;color:#5b6e6a}
+.trow .val.ok{color:var(--ok)}
+.trow .val.warn{color:var(--warn)}
+.trow .val.bad{color:var(--red-hi)}
+.trow.dim{color:#495755}
+.trow.dim .sq{background:#2f3a38}
+
+.trow.sel{
+  background:
+    radial-gradient(rgba(255,255,255,.035) 1px,transparent 0) 0 0 / 3px 3px,
+    linear-gradient(90deg,rgba(26,48,43,.92),rgba(19,35,32,.88));
+  border-color:var(--line-bright);
+  color:var(--teal);
+  box-shadow:inset 0 0 14px rgba(70,181,152,.12);
+}
+.trow.sel .sq{background:var(--teal);box-shadow:0 0 6px rgba(70,181,152,.6)}
+.trow.sel .sub{color:#7da69b}
+.trow.sel .val{color:#b8d6cd}
+.trow.sel .val.ok{color:var(--ok)}
+.trow.sel .val.warn{color:var(--warn)}
+.trow.sel .val.bad{color:var(--red-hi)}
+.trow.sel::before,.trow.sel::after{content:"";position:absolute;width:6px;height:6px;pointer-events:none}
+.trow.sel::before{top:-4px;left:-4px;border-top:1px solid var(--teal);border-left:1px solid var(--teal)}
+.trow.sel::after{bottom:-4px;right:-4px;border-bottom:1px solid var(--teal);border-right:1px solid var(--teal)}
+
+/* ---------- ACV crimson-bordered action button ("Finish" style) */
+.acbtn{
+  position:relative;height:36px;min-width:138px;padding:0 18px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:
+    radial-gradient(rgba(255,255,255,.03) 1px,transparent 0) 0 0 / 3px 3px,
+    rgba(24,18,18,.9);
+  border:1px solid var(--red-line);
+  font:600 17px/1 var(--ui);letter-spacing:.08em;color:var(--red-hi);
+  transition:background .1s,border-color .1s;flex:none;
+}
+.acbtn::before,.acbtn::after{content:"";position:absolute;width:6px;height:6px;pointer-events:none}
+.acbtn::before{top:-4px;left:-4px;border-top:1px solid var(--red-line);border-left:1px solid var(--red-line)}
+.acbtn::after{bottom:-4px;right:-4px;border-bottom:1px solid var(--red-line);border-right:1px solid var(--red-line)}
+.acbtn:hover,.acbtn.sel{background:rgba(92,28,22,.65);border-color:var(--red-hi);color:#ffd2c8;box-shadow:0 0 14px var(--red-glow)}
+.acbtn.sel::before,.acbtn.sel::after{border-color:var(--red-hi)}
+.acbtn.sec{border-color:var(--line);color:var(--teal);background:rgba(16,26,25,.88)}
+.acbtn.sec::before,.acbtn.sec::after{border-color:var(--line)}
+.acbtn.sec:hover,.acbtn.sec.sel{background:rgba(28,54,48,.8);border-color:var(--teal);color:#d4f5ea;box-shadow:0 0 12px rgba(70,181,152,.18)}
+.acbtn.sec.sel::before,.acbtn.sec.sel::after{border-color:var(--teal)}
+.acbtn[aria-disabled="true"]{opacity:.4;cursor:default}
+
+/* ---------- TITLE SCREEN (mirrors ACV Setup screen composition) */
+.title-hero{
+  position:absolute;left:222px;right:222px;top:24px;height:186px;
+  display:grid;grid-template-columns:1fr 196px 1fr;align-items:center;padding:14px 20px;
+}
+.hero-left{align-self:start;padding-top:2px}
+.hero-head{display:flex;align-items:center;font:600 20px/1 var(--ui);letter-spacing:.06em;color:var(--teal)}
+.hero-head .sq{background:var(--teal)}
+.hero-meta{margin-top:14px;display:flex;flex-direction:column;gap:5px;font:500 14px/1.2 var(--ui);color:#7b948e}
+.hero-meta b{color:var(--red-hi);font-weight:600;letter-spacing:.05em}
+.hero-patch{display:flex;align-items:center;justify-content:center}
+.hero-patch img{width:154px;height:154px}
+.hero-right{align-self:center;padding-left:10px}
+.stat-tbl{width:100%;border-collapse:collapse;font:600 14px/1.45 var(--ui);letter-spacing:.05em}
+.stat-tbl td{padding:2px 0;color:#6f8681;white-space:nowrap}
+.stat-tbl td:last-child{text-align:right;font-family:var(--mono);font-size:12px;color:#b2c4bf}
+.stat-tbl td.ok{color:var(--ok)}
+.stat-tbl td.warn{color:var(--warn)}
+.stat-tbl td.bad{color:var(--red-hi)}
+
+.title-menu{
+  position:absolute;left:306px;right:306px;top:228px;
+}
+.title-menu .trow{height:45px}
+.title-menu .trow .k{white-space:nowrap}
+.corner-act{position:absolute;right:46px;bottom:22px;display:flex;gap:12px;align-items:center}
+.corner-micro{position:absolute;left:46px;bottom:24px;font:500 13px/1 var(--ui);letter-spacing:.06em;color:#52615e}
+
+/* ---------- SETUP (ASSEMBLY / PS3 DUMPS) */
+.setup-wrap{position:absolute;left:56px;right:56px;top:22px;bottom:72px;display:flex;flex-direction:column;gap:16px}
+.dump-card{padding:14px 18px;flex:1;display:flex;flex-direction:column;justify-content:space-between}
+.card-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.card-hd .ttl{display:flex;align-items:center;font:600 19px/1 var(--ui);letter-spacing:.06em;color:var(--teal)}
+.card-hd .ttl .sq{background:var(--teal)}
+.card-hd .meta{font:500 13px/1 var(--mono);color:var(--mute)}
+.field{display:flex;gap:8px;align-items:center}
+.field .in{
+  flex:1;min-width:0;height:36px;padding:0 12px;
+  background:#090d0d;border:1px solid var(--line);
+  font:500 15px var(--mono);color:#d7e6e2;
+}
+.field .in::placeholder{color:#465754}
+.field .in.sel,.field .in:focus{border-color:var(--red-hi);background:#0d1212}
+.field .acbtn{min-width:86px;height:36px;padding:0 14px;font-size:15px}
+.checks{display:grid;grid-template-columns:1fr 1fr;column-gap:28px;margin-top:8px}
+.chk{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid rgba(70,181,152,.12);font:500 15px var(--ui);color:#8aa09b}
+.chk .dot{width:7px;height:7px;flex:none;background:#323c3a}
+.chk.done .dot{background:var(--ok);box-shadow:0 0 6px rgba(82,199,157,.5)}
+.chk.fail .dot{background:var(--red-hi);box-shadow:0 0 6px rgba(232,106,86,.5)}
+.chk .r{margin-left:auto;font:500 13px var(--mono);color:#c2d4cf;white-space:nowrap}
+.chk.fail .r{color:var(--red-hi)}
+.chk.wait{opacity:.55}
+.dump-msg{margin-top:6px;font:500 14px/1.2 var(--ui);color:#839b95;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- BUILD SCREEN */
+.build-wrap{position:absolute;left:56px;right:56px;top:24px;bottom:72px;display:grid;grid-template-columns:340px 1fr;gap:20px}
+.build-steps{padding:16px}
+.bstep{display:flex;align-items:center;gap:10px;padding:9px 8px;border-bottom:1px solid rgba(70,181,152,.1);font:600 16px var(--ui);color:#6c7f7a}
+.bstep .n{font:600 12px var(--mono);color:#4d645f;width:22px}
+.bstep.done{color:#9ab8b0}.bstep.done .n{color:var(--ok)}
+.bstep.run{background:rgba(46,94,82,.35);color:var(--teal);border-color:var(--line)}
+.bstep.run .n{color:var(--red-hi)}
+.bstep.failed{background:rgba(120,32,24,.35);color:#ffd0c8}
+.bstep.failed .n,.bstep.failed .r{color:var(--red-hi)}
+.bstep.stopped .n,.bstep.stopped .r{color:var(--warn)}
+.bstep .r{margin-left:auto;font:500 12px var(--mono);color:var(--mute)}
+
+.build-main{padding:18px 22px;display:flex;flex-direction:column}
+.bhead{display:flex;justify-content:space-between;align-items:baseline}
+.bhead .blbl{font:600 14px var(--mono);letter-spacing:.1em;color:var(--red-hi);text-transform:uppercase}
+.bhead .bpct{font:700 44px/1 var(--mono);color:var(--teal)}
+.bhead .bpct small{font-size:18px;color:var(--mute);margin-left:3px}
+.pbar{height:12px;margin:10px 0 6px;background:#070a0a;border:1px solid var(--line);position:relative}
+.pbar i{position:absolute;left:2px;top:2px;bottom:2px;background:repeating-linear-gradient(90deg,var(--red) 0 10px,transparent 10px 12px);max-width:calc(100% - 4px)}
+.bsub{display:flex;justify-content:space-between;font:500 13px var(--mono);color:var(--mute);text-transform:uppercase;margin-bottom:12px}
+.blog{
+  flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;
+  padding:10px 12px;background:#050808;border:1px solid #202c29;
+  font:500 13px/1.45 var(--mono);color:#7ea39a;
+}
+.blog div{white-space:pre;overflow:hidden;text-overflow:ellipsis;min-height:1.45em}
+
+/* ---------- SETTINGS SCREEN */
+.set-wrap{position:absolute;left:56px;right:56px;top:24px;bottom:72px;display:grid;grid-template-columns:1fr 310px;gap:20px}
+.set-main{padding:16px 18px;display:flex;flex-direction:column}
+.tabs{display:flex;align-items:center;gap:6px;margin-bottom:12px;flex:none}
+.tabs button.gl{width:30px}
+.tab{
+  padding:6px 14px;border:1px solid #28302f;background:#141919;
+  font:600 15px/1 var(--ui);letter-spacing:.08em;color:#6c7d79;text-transform:uppercase;
+}
+.tab.on{background:rgba(145,42,32,.36);border-color:var(--red-line);color:var(--red-hi)}
+.setrows{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.srow{
+  position:relative;display:flex;align-items:center;width:100%;height:42px;padding:0 14px;
+  background:rgba(24,29,29,.84);border:1px solid #262c2c;
+  font:600 17px/1 var(--ui);letter-spacing:.05em;color:#77928b;
+}
+.srow.sel{background:linear-gradient(90deg,rgba(26,48,43,.92),rgba(19,35,32,.88));border-color:var(--line-bright);color:var(--teal)}
+.srow.sel .sq{background:var(--teal)}
+.srow.lock{opacity:.5;cursor:default}
+.srow .mod{width:6px;height:6px;background:var(--red-hi);margin-left:8px;flex:none}
+.srow .v{margin-left:auto;display:flex;align-items:center;gap:12px;min-width:236px;justify-content:space-between;font:600 15px var(--mono);color:#c2d4cf}
+.srow.sel .v{color:#e2f2ed}
+.srow .arr{padding:6px 4px;display:flex}
+.tri{width:0;height:0;border:5px solid transparent}
+.tri.l{border-right:8px solid var(--red-hi);border-left:0}
+.tri.r{border-left:8px solid var(--red-hi);border-right:0}
+.srow:not(.sel) .tri{opacity:.28}
+.sv{display:flex;align-items:center;gap:10px}
+.sbar{width:96px;height:8px;border:1px solid var(--line);background:#060909;position:relative}
+.sbar i{position:absolute;left:1px;top:1px;bottom:1px;background:var(--red)}
+
+.set-prev{padding:16px 18px;display:flex;flex-direction:column}
+.prev-hd{display:flex;align-items:center;font:600 18px/1 var(--ui);letter-spacing:.05em;color:var(--teal);margin-bottom:10px}
+.prev-hd .sq{background:var(--teal)}
+.prev-note{font:500 15px/1.4 var(--ui);color:#8fa6a0}
+.pvs{margin-top:16px}
+.pv{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(70,181,152,.14);font:600 13px var(--mono);color:var(--mute)}
+.pv b{color:#d3e3de;font-weight:600;text-align:right}
+
+@media (prefers-reduced-motion:reduce){
+  .screen.on{animation:none}
+}
+</style>
+</head>
+<body>
+
+<div class="frame" id="frame"><div class="chassis">
+  <!-- Physical ACV cockpit monitor bezel: rivets, notches, stenciled hardware IDs -->
+  <svg class="bezel-svg" viewBox="0 0 1280 720" aria-hidden="true">
+    <!-- Top bolts / machined rivets -->
+    <g stroke="#2a2d2d" stroke-width="1.5">
+      <circle cx="370" cy="4" r="22" fill="#181a1a"/><circle cx="370" cy="4" r="14" fill="#2c3030"/><circle cx="370" cy="4" r="7" fill="#101212"/>
+      <circle cx="910" cy="4" r="22" fill="#181a1a"/><circle cx="910" cy="4" r="14" fill="#2c3030"/><circle cx="910" cy="4" r="7" fill="#101212"/>
+      <circle cx="4" cy="4" r="24" fill="#141616"/><circle cx="1276" cy="4" r="24" fill="#141616"/>
+    </g>
+    <!-- Top cooling slots -->
+    <g fill="#0e1010" stroke="#181b1b" stroke-width="1">
+      <rect x="136" y="0" width="26" height="20"/><rect x="242" y="0" width="26" height="20"/>
+      <rect x="462" y="0" width="26" height="20"/><rect x="782" y="0" width="26" height="20"/>
+      <rect x="1008" y="0" width="26" height="20"/><rect x="1116" y="0" width="26" height="20"/>
+    </g>
+    <!-- Recessed small bezel screws beside top & bottom bars -->
+    <g fill="#121414" stroke="#252828" stroke-width="1">
+      <circle cx="88" cy="66" r="6"/><circle cx="88" cy="66" r="2" fill="#2b2f2f"/>
+      <circle cx="1192" cy="66" r="6"/><circle cx="1192" cy="66" r="2" fill="#2b2f2f"/>
+      <circle cx="88" cy="668" r="6"/><circle cx="88" cy="668" r="2" fill="#2b2f2f"/>
+      <circle cx="1192" cy="668" r="6"/><circle cx="1192" cy="668" r="2" fill="#2b2f2f"/>
+    </g>
+    <!-- Side bezel recessed panels and hardware stencil marks -->
+    <g fill="#0d0f0f" stroke="#181b1b" stroke-width="1">
+      <rect x="10" y="114" width="38" height="170"/><rect x="10" y="428" width="38" height="164"/>
+      <rect x="1232" y="114" width="38" height="170"/><rect x="1232" y="428" width="38" height="164"/>
+    </g>
+    <g fill="#39403f" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="14" font-weight="600">
+      <text x="1239" y="392">3R</text>
+      <text x="1239" y="554">5A</text>
+    </g>
+    <g fill="#2e3433" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="7" letter-spacing="1">
+      <text x="640" y="18" text-anchor="middle">NEST-06 // VENIDE TERMINAL SYS</text>
+      <text x="640" y="27" text-anchor="middle">DANTELION2 STATIC RECOMPILATION UNIT</text>
+    </g>
+  </svg>
+
+  <!-- Top recessed title strip -->
+  <header class="topbar">
+    <h1 class="topbar-title" id="top-title">Venide</h1>
+    <span class="topbar-sub" id="top-sub">ACV + Verdict Day</span>
+    <div class="topbar-right"><span class="tri-r"></span><span id="top-right">Button Guide</span></div>
+  </header>
+
+  <!-- Recessed CRT/LCD tactical display -->
+  <main class="crt">
+    <!-- Crosshair registration marks (+) across the monitor glass -->
+    <svg class="crt-grid" viewBox="0 0 1152 538" preserveAspectRatio="none" aria-hidden="true" id="crt-grid"></svg>
+
+    <!-- ================= TITLE ================= -->
+    <section class="screen" id="title" aria-label="Main menu">
+      <div class="tbox title-hero">
+        <span class="brk"></span>
+        <div class="hero-left">
+          <div class="hero-head"><span class="sq"></span><span id="t-code">Venide</span></div>
+          <div class="micro" style="margin-top:5px">NEST PROGRAM // MISSION 06<br>PS3 STATIC RECOMPILATION</div>
+          <div class="hero-meta">
+            <div>Version: <b id="t-ver">v0.1.0-dev</b></div>
+            <div>Selected: <b id="t-sel-name">Armored Core V</b></div>
+            <div id="t-note">BLUS30516 · 720p · Windowed</div>
+          </div>
+        </div>
+        <div class="hero-patch">
+          <img src="/patch.png" alt="Venide, Nest Program mission patch">
+        </div>
+        <div class="hero-right">
+          <table class="stat-tbl" id="t-stat"></table>
+        </div>
+      </div>
+
+      <nav class="tlist title-menu" aria-label="Main menu">
+        <button class="trow" data-nav data-act="play" data-game="acv"><span class="sq"></span><span class="k">Armored Core V</span><span class="sub">BLUS-30516</span><span class="val"></span></button>
+        <button class="trow" data-nav data-act="play" data-game="acvd"><span class="sq"></span><span class="k">Armored Core: Verdict Day</span><span class="sub">BLUS-31194</span><span class="val"></span></button>
+        <button class="trow" data-nav data-act="assembly"><span class="sq"></span><span class="k">Assembly</span><span class="sub" id="t-asm-sub">PS3 dumps and build</span><span class="val" id="t-asm-val"></span></button>
+        <button class="trow" data-nav data-act="go" data-to="settings"><span class="sq"></span><span class="k">Settings</span><span class="sub">Display, graphics, audio, controls</span><span class="val">pc_settings.ini</span></button>
+        <button class="trow" data-nav data-act="open" data-what="saves"><span class="sq"></span><span class="k">Save Data</span><span class="sub">Open shared ACV / ACVD save folder</span><span class="val">Shared</span></button>
+      </nav>
+
+      <div class="corner-micro" id="t-foot">Build from your own PS3 dumps · nothing is downloaded</div>
+      <div class="corner-act">
+        <button class="acbtn" data-nav data-act="exit">Exit</button>
+      </div>
+    </section>
+
+    <!-- ================= SETUP ================= -->
+    <section class="screen" id="setup" aria-label="PS3 dumps">
+      <div class="setup-wrap">
+        <div class="tbox dump-card" data-game="acv">
+          <span class="brk"></span>
+          <div class="card-hd">
+            <label class="ttl" for="s-path-acv"><span class="sq"></span>Armored Core V</label>
+            <span class="meta">BLUS-30516 · Update 01.03 / Disc 01.00</span>
+          </div>
+          <div class="field">
+            <input class="in" id="s-path-acv" data-nav data-act="check" data-game="acv" spellcheck="false" autocomplete="off" placeholder="Path to Armored Core V PS3 dump folder or EBOOT.BIN">
+            <button class="acbtn sec" data-nav data-act="check" data-game="acv">Check</button>
+            <button class="acbtn sec" data-nav data-act="browse" data-mode="folder" data-game="acv">Folder</button>
+            <button class="acbtn sec" data-nav data-act="browse" data-mode="file" data-game="acv">EBOOT</button>
+          </div>
+          <div class="list"></div>
+        </div>
+
+        <div class="tbox dump-card" data-game="acvd">
+          <span class="brk"></span>
+          <div class="card-hd">
+            <label class="ttl" for="s-path-acvd"><span class="sq"></span>Armored Core: Verdict Day</label>
+            <span class="meta">BLUS-31194 · Update 01.02 / Disc 01.00</span>
+          </div>
+          <div class="field">
+            <input class="in" id="s-path-acvd" data-nav data-act="check" data-game="acvd" spellcheck="false" autocomplete="off" placeholder="Path to Verdict Day PS3 dump folder or EBOOT.BIN">
+            <button class="acbtn sec" data-nav data-act="check" data-game="acvd">Check</button>
+            <button class="acbtn sec" data-nav data-act="browse" data-mode="folder" data-game="acvd">Folder</button>
+            <button class="acbtn sec" data-nav data-act="browse" data-mode="file" data-game="acvd">EBOOT</button>
+          </div>
+          <div class="list"></div>
+        </div>
+      </div>
+
+      <div class="corner-micro" id="s-foot">Stop any time — the next build resumes from the last finished step</div>
+      <div class="corner-act" id="s-act"></div>
+    </section>
+
+    <!-- ================= BUILD ================= -->
+    <section class="screen" id="build" aria-label="Build">
+      <div class="build-wrap">
+        <div class="tbox build-steps">
+          <span class="brk"></span>
+          <div class="hero-head" style="margin-bottom:10px"><span class="sq"></span>Build Pipeline</div>
+          <div id="b-steps"></div>
+        </div>
+        <div class="tbox build-main">
+          <span class="brk"></span>
+          <div class="bhead">
+            <span class="blbl" id="b-label">NOT STARTED</span>
+            <span class="bpct" id="b-pct">0<small>%</small></span>
+          </div>
+          <div class="pbar" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="100" id="b-bar"><i></i></div>
+          <div class="bsub"><span id="b-state">Waiting</span><span id="b-count">0 of 5 steps done</span></div>
+          <div class="blog" id="b-log" aria-label="Build log"></div>
+        </div>
+      </div>
+
+      <div class="corner-micro" id="b-foot"></div>
+      <div class="corner-act" id="b-act"></div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="screen" id="settings" aria-label="Settings">
+      <div class="set-wrap">
+        <div class="tbox set-main">
+          <span class="brk"></span>
+          <div class="tabs" role="tablist" id="g-tabs"></div>
+          <div class="setrows" id="g-rows"></div>
+        </div>
+        <div class="tbox set-prev" id="g-prev"></div>
+      </div>
+
+      <div class="corner-micro" id="g-foot"></div>
+      <div class="corner-act">
+        <button class="acbtn sec" data-nav data-act="resettab" id="g-reset">Reset Tab</button>
+        <button class="acbtn" data-nav data-act="back">Finish</button>
+      </div>
+    </section>
+
+    <div class="crt-scan"></div>
+    <div class="crt-vign"></div>
+  </main>
+
+  <!-- Bottom recessed status band + button prompts -->
+  <footer class="botbar" id="band" role="status" aria-live="polite">
+    <span class="band-text">Connecting to the launcher.</span>
+    <div class="hints" data-hints="x"></div>
+  </footer>
+</div></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const TOKEN = $('meta[name="affogato-token"]').content;
+const SCREENS = ["title", "setup", "build", "settings"];
+const LOCKED = "The game is running: settings are locked until it closes.";
+
+// Generate subtle ACV crosshair registration marks (+) on the monitor glass
+(function drawGrid() {
+  const cols = [62, 190, 318, 446, 576, 706, 834, 962, 1090];
+  const rows = [46, 134, 222, 310, 398, 486];
+  let out = "";
+  for (const y of rows) {
+    for (const x of cols) {
+      out += `<path d="M${x - 4},${y}h8M${x},${y - 4}v8" stroke="#3c524d" stroke-width="1"/>`;
+    }
+  }
+  $("#crt-grid").innerHTML = out;
+})();
+
+const GLYPH = {
+  ps: {
+    x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#101515" stroke="#3d615a"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#6ec7b0" stroke-width="2.1"/></svg>',
+    o: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#101515" stroke="#3d615a"/><circle cx="12" cy="12" r="5" fill="none" stroke="#d45344" stroke-width="2"/></svg>',
+    t: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#101515" stroke="#3d615a"/><path d="M12 6.5l5.8 9.8H6.2z" fill="none" stroke="#52c79d" stroke-width="1.9" stroke-linejoin="round"/></svg>',
+  },
+  circle: (lbl, col) => `<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#101515" stroke="#3d615a"/><text x="12" y="16" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-weight="700" font-size="11.5" fill="${col}">${lbl}</text></svg>`,
+  keycap: (lbl, w) => `<svg class="gl" style="width:${w}px" viewBox="0 0 ${w} 20" aria-hidden="true"><rect x="1" y="1" width="${w - 2}" height="18" rx="2" fill="#121616" stroke="#3a4544"/><text x="${w / 2}" y="13.5" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-weight="700" font-size="9.5" fill="#b4c4c0">${lbl}</text></svg>`,
+  shoulder: (n, isKey) => isKey
+    ? GLYPH.keycap(n, 30)
+    : `<svg class="gl" style="width:30px" viewBox="0 0 30 20" aria-hidden="true"><rect x="1" y="2" width="28" height="16" rx="4" fill="#121616" stroke="#3d615a"/><text x="15" y="13.5" text-anchor="middle" font-family="ui-monospace,Consolas,monospace" font-weight="700" font-size="9" fill="#b4c4c0">${n}</text></svg>`,
+};
+const HINT_STYLES = {
+  playstation: {x: GLYPH.ps.x, o: GLYPH.ps.o, t: GLYPH.ps.t, l: "L1", r: "R1"},
+  xbox: {x: GLYPH.circle("A", "#5ce060"), o: GLYPH.circle("B", "#e86a56"), t: GLYPH.circle("Y", "#d9b45a"), l: "LB", r: "RB"},
+  switch: {x: GLYPH.circle("B", "#d5e0dd"), o: GLYPH.circle("A", "#d5e0dd"), t: GLYPH.circle("X", "#d5e0dd"), l: "L", r: "R"},
+  keyboard: {x: GLYPH.keycap("ENTER", 46), o: GLYPH.keycap("ESC", 34), t: GLYPH.keycap("DEL", 34), l: "Q", r: "E"},
+};
+let lastInputKind = null, lastPadStyle = null;
+function detectGamepadStyle(id) {
+  const s = String(id || "").toLowerCase();
+  if (/nintendo|switch|joy-?con|pro controller|ns pro|pokken|gamecube|wii/.test(s)) return "switch";
+  if (/playstation|dualshock|dualsense|sony|ps[1-5]|054c/.test(s)) return "playstation";
+  if (/xbox|x-box|xinput|microsoft|045e/.test(s)) return "xbox";
+  return "xbox";
+}
+function connectedPadStyle() {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gps) if (gp) return detectGamepadStyle(gp.id);
+  return null;
+}
+function promptStyle() {
+  const r = S ? findRow("button_prompts") : null;
+  const mode = String((r ? val(r) : S?.settings?.values?.button_prompts) || "auto").toLowerCase();
+  if (mode === "playstation" || mode === "ps" || mode === "ps3" || mode === "dualshock") return "playstation";
+  if (mode === "xbox") return "xbox";
+  if (mode === "switch" || mode === "nintendo") return "switch";
+  if (mode === "keyboard" || mode === "kb" || mode === "kbm") return "keyboard";
+  if (lastInputKind === "keyboard") return "keyboard";
+  const pad = connectedPadStyle();
+  if (lastInputKind === "gamepad") return lastPadStyle || pad || "xbox";
+  return pad || "keyboard";
+}
+function renderHints() {
+  const st = HINT_STYLES[promptStyle()] || HINT_STYLES.playstation;
+  const spec = screen === "title" ? "x" : screen === "settings" ? "txo" : screen === "build" ? "o" : "xo";
+  const el = $("[data-hints]");
+  setHTML(el, [...spec].map(h =>
+    h === "x" ? `<div class="hint">${st.x}<span>Select</span></div>`
+    : h === "o" ? `<button class="hint" tabindex="-1" data-act="back">${st.o}<span>Back</span></button>`
+    : `<button class="hint" tabindex="-1" data-act="default">${st.t}<span>Default</span></button>`).join(""));
+}
+
+let S = null;
+let screen = "title", tab = 0, flashMsg = null, flashTimer = 0, lost = null, exited = false;
+const sel = {title: 0, setup: 0, build: 0, settings: 0};
+let focusGame = null;
+const dirty = {acv: false, acvd: false};
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pad2 = n => String(n).padStart(2, "0");
+const mmss = s => `${pad2(Math.floor(s / 60))}:${pad2(Math.floor(s % 60))}`;
+function setHTML(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+// ---------------------------------------------------------------- API
+async function api(path, body) {
+  const post = body !== undefined;
+  const r = await fetch("/api/" + path, {
+    method: post ? "POST" : "GET", cache: "no-store",
+    headers: post ? {"X-Affogato-Token": TOKEN, "Content-Type": "application/json"} : {"X-Affogato-Token": TOKEN},
+    body: post ? JSON.stringify(body) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error(j.error || `The launcher answered with error ${r.status}.`);
+  return j;
+}
+async function post(path, body = {}) {
+  try { return await api(path, body); }
+  catch (e) { flash(e instanceof TypeError ? "Can't reach the launcher." : e.message, true); return null; }
+}
+function flash(text, bad = false, ms = 6000) {
+  flashMsg = {text, bad};
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flashMsg = null; render(); }, ms);
+  render();
+}
+async function poll() {
+  if (exited) return;
+  try { S = await api("state"); lost = null; }
+  catch (e) { lost = e instanceof TypeError ? "Lost the launcher. Start it again with python3 launcher/affogato.py." : e.message; }
+  render();
+  setTimeout(poll, S && S.build.running ? 500 : 1000);
+}
+
+// ---------------------------------------------------------------- catalog
+const shownRow = r => !r.platforms || r.platforms.includes(S.platform);
+const allRows = () => S.catalog.tabs.flatMap(t => t.rows);
+const findRow = k => allRows().find(r => r.key === k && shownRow(r));
+const val = r => S.settings.values[r.key] ?? r.default;
+const isOn = v => ["on", "1", "true", "yes"].includes(v);
+function vlabel(r, v = val(r)) {
+  if (r.kind === "choice") { const i = r.values.indexOf(v); return i < 0 ? v : (r.labels?.[i] ?? v); }
+  if (r.kind === "slider") return `${v}${r.unit || ""}`;
+  return v || "None";
+}
+const tabs = () => S.catalog.tabs.map(t => ({...t, rows: t.rows.filter(r => shownRow(r) && r.kind !== "path")})).filter(t => t.rows.length);
+const curTab = () => { const t = tabs(); tab = Math.max(0, Math.min(tab, t.length - 1)); return t[tab]; };
+
+// ---------------------------------------------------------------- status helpers
+const DUMP_WORD = {
+  verified: "Verified",
+  bad_hash: "Bad Hash",
+  missing: "Not Set",
+  not_found: "Not Found",
+  wrong_game: "Wrong Game",
+  unreadable: "Unreadable",
+};
+const isRelease = () => S && S.mode === "release";
+function buildPhase(b) {
+  if (b.running) return "running";
+  if (b.error) return "failed";
+  if (b.steps.some(s => s.status === "stopped")) return "stopped";
+  if (b.steps.length && b.steps.every(s => s.status === "done")) return "done";
+  return b.steps.some(s => s.status === "done") ? "partial" : "idle";
+}
+const gameOf = id => S.games.find(g => g.id === id);
+const verified = () => S.games.filter(g => g.dump.status === "verified");
+function why(g) {
+  const b = S.build, ph = buildPhase(b);
+  if (S.game_running) return {text: `${gameOf(S.running_game)?.title || "The game"} is running. Settings are locked until it closes.`};
+  if (ph === "running") return {text: `Building Venide: ${b.steps[b.current]?.name ?? "working"}.`};
+  if (g.dump.status === "missing") return {text: `Choose your ${g.title} PS3 dump in Assembly.`};
+  if (g.dump.status !== "verified") return {text: g.dump.message || `The ${g.title} dump can't be used. Choose it again in Assembly.`, bad: true};
+  if (isRelease()) {
+    if (!b.exists || !g.built) return {text: `The ${g.binary} executable is missing from this release folder.`, bad: true};
+    if (!g.has_elf) return {text: `Decrypted EBOOT.elf is needed for ${g.title}. Point Assembly to EBOOT.elf.`};
+    return null;
+  }
+  if (ph === "failed") return {text: "The last build failed. Open Assembly to see the log and retry.", bad: true};
+  if (!b.exists || !g.built) return {text: `The ${g.title} dump checks out. Build ${g.binary} in Assembly.`};
+  if (!g.has_elf) return {text: `Run Assembly to decrypt EBOOT.BIN for ${g.title}.`};
+  return null;
+}
+function nextStep() {
+  const x = S.last_exit;
+  if (x && x.message && !S.game_running) return {text: x.message, bad: x.code !== 0};
+  if (!verified().length && !S.game_running && !S.build.running) return {text: "Choose your Armored Core V or Verdict Day PS3 dump in Assembly to get started."};
+  const g = gameOf(focusGame) || S.games[0], w = why(g);
+  return w || {text: `Ready for sortie: ${g.title}.`};
+}
+function bandFor() {
+  if (flashMsg) return flashMsg;
+  if (exited) return {text: "The launcher has closed. You can close this window."};
+  if (lost) return {text: lost, bad: true};
+  if (!S) return {text: "Connecting to the launcher."};
+  const b = S.build, ph = buildPhase(b);
+  if (screen === "title") return nextStep();
+  if (screen === "setup") {
+    if (ph === "running") return {text: "A build is running. Open it with View Build."};
+    if (S.game_running) return {text: isRelease() ? "The game is running. Close it before changing a dump." : "The game is running. Close it to build again."};
+    const cur = navItems()[sel.setup], g = gameOf(cur?.dataset.game) || S.games.find(x => x.dump.status !== "verified") || S.games[0], d = g.dump;
+    if (d.status === "missing") return {text: `Choose the ${g.title} PS3 dump folder or EBOOT, then check it.`};
+    if (d.status !== "verified") return {text: d.message || `The ${g.title} dump can't be used.`, bad: true};
+    if (isRelease()) return {text: b.exists && g.built ? `The ${g.title} dump checks out. Return to the main menu to play.` : `Missing ${g.binary} in this release folder.`, bad: !(b.exists && g.built)};
+    return {text: b.exists && g.built ? `The ${g.title} dump checks out and ${g.binary} is built.`
+      : ph === "partial" || ph === "stopped" ? "The dump checks out. Resume the build from the last finished step."
+      : "The dump checks out. Start the build to lift and compile the native port."};
+  }
+  if (screen === "build") {
+    if (ph === "running") return {text: "Building Venide. Stop any time — the next build resumes from the last finished step."};
+    if (ph === "failed") return {text: b.error, bad: true};
+    if (ph === "stopped") return {text: "The build was stopped. Resume picks up from the last finished step."};
+    if (ph === "done") return {text: "Ready for sortie. The native build is in place."};
+    if (!verified().length) return {text: "Check a PS3 dump first, then start the build."};
+    return {text: "Start the build when you're ready."};
+  }
+  if (S.settings.locked) return {text: LOCKED};
+  const r = selRow();
+  if (!r) return {text: "Configure display, graphics, audio, controls, and build defaults."};
+  if (r.kind === "choice") return {text: `${r.label}: ${(r.labels || r.values).join(", ")}.`};
+  if (r.kind === "slider") return {text: `${r.label}: ${r.min} to ${r.max}${r.unit || ""}.`};
+  return {text: r.help || r.label};
+}
+
+// ---------------------------------------------------------------- rendering
+function renderHeader() {
+  const map = {
+    title: ["Venide", S ? `v${S.app.version} · ACV / ACVD` : "ACV / ACVD", "Main Terminal"],
+    setup: ["Setup", "Venide / PS3 Dumps", "Assembly"],
+    build: ["Assembly", "Venide / Build Pipeline", "Build Log"],
+    settings: ["Settings", "Venide / System", "pc_settings.ini"],
+  };
+  const [t, sub, right] = map[screen] || map.title;
+  setText($("#top-title"), t);
+  setText($("#top-sub"), sub);
+  setText($("#top-right"), right);
+}
+
+function render() {
+  renderHeader();
+  renderHints();
+  if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, settings: renderSettings})[screen]();
+  const band = bandFor(), el = $("#band");
+  el.classList.toggle("bad", !!band.bad);
+  setText(el.querySelector(".band-text"), band.text);
+  el.title = band.text;
+  applySel(false);
+}
+
+function renderTitle() {
+  const b = S.build, ph = buildPhase(b), rel = isRelease();
+  const cur = navItems()[sel.title];
+  if (cur && cur.dataset.game) focusGame = cur.dataset.game;
+  if (!gameOf(focusGame)) focusGame = S.last_game || S.games[0].id;
+  setText($("#t-code"), S.app.title);
+  setText($("#t-ver"), `v${S.app.version}`);
+
+  for (const el of $$('#title [data-act="play"]')) {
+    const g = gameOf(el.dataset.game), valEl = el.querySelector(".val");
+    el.classList.toggle("dim", !g.ready);
+    el.setAttribute("aria-disabled", String(!g.ready));
+    const running = S.running_game === g.id;
+    const statusText = running ? "Running"
+      : g.ready ? "Ready"
+      : g.dump.status === "missing" ? "Not Set"
+      : g.dump.status !== "verified" ? (DUMP_WORD[g.dump.status] || "Check Dump")
+      : !g.built ? "Build Needed"
+      : !g.has_elf ? "Decrypt Needed" : "";
+    setText(valEl, statusText);
+    valEl.className = "val" + (running || g.ready ? " ok" : g.dump.status === "missing" ? "" : g.dump.status === "verified" ? " warn" : " bad");
+  }
+
+  const builtCount = S.games.filter(g => g.built).length;
+  setText($("#t-asm-sub"), rel ? "PS3 dump setup" : "PS3 dumps and build");
+  setText($("#t-asm-val"), b.running ? `Building ${b.percent}%` : `${builtCount}/${S.games.length} built`);
+  $("#t-asm-val").className = "val" + (b.running ? " warn" : builtCount ? " ok" : "");
+
+  setText($("#t-foot"), rel ? "Requires your own PS3 game dumps · no game assets included" : "Build from your own PS3 dumps · nothing is downloaded");
+  const dumpCell = g => `<td class="${g.dump.status === "verified" ? "ok" : g.dump.status === "missing" ? "warn" : "bad"}">${(DUMP_WORD[g.dump.status] || esc(g.dump.status)).toUpperCase()}</td>`;
+  const buildWord = rel
+    ? (builtCount ? [`${builtCount}/${S.games.length} READY`, "ok"] : ["MISSING", "bad"])
+    : (b.running ? [`${b.percent}%`, "warn"]
+      : builtCount ? [`${builtCount}/${S.games.length} BUILT`, "ok"]
+      : ["NOT BUILT", ph === "failed" ? "bad" : "warn"]);
+  setHTML($("#t-stat"),
+    `<tr><td>ACV</td>${dumpCell(S.games[0])}</tr>` +
+    `<tr><td>ACVD</td>${dumpCell(S.games[1])}</tr>` +
+    `<tr><td>Targets</td><td class="${buildWord[1]}">${esc(buildWord[0])}</td></tr>` +
+    `<tr><td>Saves</td><td>SHARED</td></tr>`);
+
+  const g = gameOf(focusGame);
+  setText($("#t-sel-name"), g.title);
+  const res = findRow("resolution"), fs = findRow("fullscreen"), aud = findRow("audio");
+  setText($("#t-note"), [
+    g.title_id,
+    g.dump.app_ver && `v${g.dump.app_ver}`,
+    res && val(res),
+    fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed"),
+    aud && !isOn(val(aud)) && "No Audio",
+  ].filter(Boolean).join(" · "));
+}
+
+function buildActions(b) {
+  const ph = buildPhase(b);
+  if (ph === "partial" || ph === "stopped" || ph === "failed") return [["Rebuild All", "start", false], [ph === "failed" ? "Retry" : "Resume Build", "resume", true]];
+  if (ph === "done") return [["Rebuild All", "start", true]];
+  return [["Start Build", "start", true]];
+}
+function buildButtons(b) {
+  const off = !verified().length || S.game_running;
+  return buildActions(b).map(([label, from, primary]) =>
+    `<button class="acbtn${primary ? "" : " sec"}" data-nav data-act="build" data-from="${from}" aria-disabled="${off}">${label}</button>`).join("");
+}
+
+function renderSetup() {
+  const b = S.build, rel = isRelease();
+  setText($("#s-foot"), rel
+    ? "Dump paths are saved in pc_settings.ini in the data folder"
+    : "Stop any time — the next build resumes from the last finished step");
+  for (const g of S.games) {
+    const d = g.dump, box = $(`#setup .dump-card[data-game="${g.id}"]`), inp = box.querySelector("input");
+    if (document.activeElement !== inp && !dirty[g.id] && inp.value !== (d.path || "")) { inp.value = d.path || ""; inp.scrollLeft = inp.scrollWidth; }
+    const size = d.size != null ? `${(d.size / 1e6).toFixed(1)} MB` : d.status === "not_found" ? "NOT FOUND" : "—";
+    const found = d.size != null ? "done" : d.status === "not_found" ? "fail" : "wait";
+    const tid = !d.title_id ? "wait" : d.title_id.toUpperCase() === g.title_id.toUpperCase() ? "done" : "fail";
+    const verText = [d.app_ver && `v${d.app_ver}`, d.kind].filter(Boolean).join(" ") || "—";
+    const verCls = !d.kind ? "wait" : d.status === "verified" ? "done" : "fail";
+    const hash = !d.sha256 ? "wait" : d.status === "verified" ? "done" : "fail";
+    const row = (cls, name, right) => `<div class="chk ${cls}"><span class="dot"></span><span>${name}</span><span class="r">${esc(right)}</span></div>`;
+    setHTML(box.querySelector(".list"),
+      `<div class="checks">` +
+      row(found, "Executable", size) +
+      row(tid, "Title ID", d.title_id || "—") +
+      row(verCls, "Build / Format", verText) +
+      row(hash, "SHA-256", d.sha256 ? d.sha256.slice(0, 12) + "…" : "—") +
+      `</div>` +
+      (d.message ? `<div class="dump-msg" title="${esc(d.message)}">${esc(d.message)}</div>` : ""));
+  }
+  const backBtn = `<button class="acbtn sec" data-nav data-act="go" data-to="title">Back</button>`;
+  const act = rel
+    ? (S.ready ? `<button class="acbtn" data-nav data-act="go" data-to="title">Finish</button>` : backBtn)
+    : (b.running ? `${backBtn}<button class="acbtn" data-nav data-act="go" data-to="build">View Build</button>` : backBtn + buildButtons(b));
+  setHTML($("#s-act"), act);
+}
+
+function renderBuild() {
+  const b = S.build, ph = buildPhase(b), n = b.steps.length;
+  const R = {
+    done: s => s.seconds != null ? mmss(s.seconds) : "DONE",
+    running: s => s.seconds != null ? mmss(s.seconds) : "RUN",
+    waiting: () => "—",
+    failed: () => "FAILED",
+    stopped: () => "STOPPED",
+  };
+  const C = {done: "done", running: "run", waiting: "wait", failed: "failed", stopped: "stopped"};
+  setHTML($("#b-steps"), b.steps.map((s, i) =>
+    `<div class="bstep ${C[s.status] || ""}"><span class="n">${pad2(i + 1)}</span><span>${esc(s.name)}</span><span class="r">${(R[s.status] || (() => ""))(s)}</span></div>`).join(""));
+  const cur = b.current != null ? b.steps[b.current] : null;
+  setText($("#b-label"), ph === "running" && cur ? `${cur.name} · step ${pad2(b.current + 1)}/${pad2(n)}`
+    : {failed: "Build Failed", stopped: "Build Stopped", done: "Build Complete", partial: "Build Paused", idle: "Not Started"}[ph] +
+      (b.games && b.games.length ? ` · ${b.games.map(id => gameOf(id)?.short).join(" + ")}` : ""));
+  const pct = Math.max(0, Math.min(100, b.percent | 0));
+  setHTML($("#b-pct"), `${pct}<small>%</small>`);
+  $("#b-bar i").style.width = pct + "%";
+  $("#b-bar").setAttribute("aria-valuenow", pct);
+  setText($("#b-state"), {running: "Running", failed: "Failed", stopped: "Stopped", done: "Done", partial: "Paused", idle: "Waiting"}[ph]);
+  setText($("#b-count"), `${b.steps.filter(s => s.status === "done").length} of ${n} steps done`);
+  setHTML($("#b-log"), b.log.slice(-14).map(l => `<div>${esc(l) || " "}</div>`).join(""));
+  let act;
+  if (ph === "running") act = `<button class="acbtn" data-nav data-act="stop">Stop</button>`;
+  else if (ph === "done") act = `<button class="acbtn sec" data-nav data-act="open" data-what="build_log">Open Log</button><button class="acbtn" data-nav data-act="go" data-to="title">Finish</button>`;
+  else if (ph === "idle" && !verified().length) act = `<button class="acbtn" data-nav data-act="go" data-to="setup">Dump Setup</button>`;
+  else act = (ph === "idle" ? "" : `<button class="acbtn sec" data-nav data-act="open" data-what="build_log">Open Log</button>`) + buildButtons(b);
+  setHTML($("#b-act"), act);
+  setText($("#b-foot"), b.elapsed != null ? `Elapsed ${mmss(b.elapsed)}`
+    : b.built_at ? `Built ${new Date(b.built_at * 1000).toLocaleString()}` : `Log: ${b.log_path}`);
+}
+
+function selRow() {
+  const el = $$("[data-nav]", $("#settings"))[sel.settings];
+  return el && el.dataset.key ? findRow(el.dataset.key) : null;
+}
+function rowHTML(r, locked) {
+  const v = val(r), changed = r.key in S.settings.values && S.settings.values[r.key] !== r.default;
+  const arr = d => `<span class="arr" data-act="step" data-d="${d}" aria-hidden="true"><i class="tri ${d < 0 ? "l" : "r"}"></i></span>`;
+  let mid;
+  if (r.kind === "slider") {
+    const pct = Math.max(0, Math.min(100, ((+v - r.min) / (r.max - r.min)) * 100)) || 0;
+    mid = `<span class="sv"><span class="sbar"><i style="width:${pct.toFixed(1)}%"></i></span><span>${esc(v)}${esc(r.unit || "")}</span></span>`;
+  } else {
+    mid = `<span>${esc(vlabel(r))}</span>`;
+  }
+  return `<button class="srow${locked ? " lock" : ""}" data-nav data-act="row" data-key="${esc(r.key)}" aria-disabled="${locked}" ` +
+    `aria-label="${esc(`${r.label}: ${vlabel(r)}`)}">` +
+    `<span class="sq"></span><span>${esc(r.label)}</span>${changed ? '<span class="mod" title="Changed from default"></span>' : ""}` +
+    `<span class="v">${arr(-1)}${mid}${arr(1)}</span></button>`;
+}
+function renderSettings() {
+  const ts = tabs(), t = curTab(), locked = S.settings.locked, ps = promptStyle(), st = HINT_STYLES[ps] || HINT_STYLES.playstation;
+  setHTML($("#g-tabs"),
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="-1" aria-label="Previous tab">${GLYPH.shoulder(st.l, ps === "keyboard")}</button>` +
+    ts.map((x, i) => `<button class="tab${i === tab ? " on" : ""}" role="tab" tabindex="-1" aria-selected="${i === tab}" data-act="tabto" data-i="${i}">${esc(x.title)}</button>`).join("") +
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="1" aria-label="Next tab">${GLYPH.shoulder(st.r, ps === "keyboard")}</button>`);
+  setHTML($("#g-rows"), t ? t.rows.map(r => rowHTML(r, locked)).join("") : "");
+  $("#g-reset").setAttribute("aria-disabled", String(locked));
+  const sp = S.settings.path;
+  setText($("#g-foot"), `Saved to ${sp.length > 62 ? "…" + sp.slice(-59) : sp}`);
+  $("#g-foot").title = sp;
+  const r = selRow();
+  let pv = '<span class="brk"></span>';
+  if (r) {
+    pv += `<div class="prev-hd"><span class="sq"></span>${esc(r.label)}</div>` +
+      `<div class="prev-note">${esc(r.help || "")}</div><div class="pvs">` +
+      `<div class="pv"><span>CURRENT</span><b>${esc(vlabel(r))}</b></div>` +
+      `<div class="pv"><span>DEFAULT</span><b>${esc(vlabel(r, r.default))}</b></div></div>`;
+  } else if (t) {
+    pv += `<div class="prev-hd"><span class="sq"></span>${esc(t.title)}</div><div class="prev-note">Reset Tab restores every ${esc(t.title.toLowerCase())} setting to its default.</div>`;
+  }
+  setHTML($("#g-prev"), pv);
+}
+
+// ---------------------------------------------------------------- navigation
+function navItems() { return $$("[data-nav]", $("#" + screen)).filter(e => !e.closest("[hidden]")); }
+function applySel(focus) {
+  const it = navItems();
+  if (!it.length) return;
+  sel[screen] = Math.max(0, Math.min(sel[screen], it.length - 1));
+  it.forEach((e, i) => e.classList.toggle("sel", i === sel[screen]));
+  const cur = it[sel[screen]], a = document.activeElement;
+  if (focus || !a || a === document.body || !a.isConnected || !$("#" + screen).contains(a)) cur.focus({preventScroll: true});
+  if (cur.matches(".srow")) cur.scrollIntoView({block: "nearest"});
+}
+function select(el, focus = true) {
+  const i = navItems().indexOf(el);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; render(); }
+  if (focus) applySel(true);
+}
+function move(d) {
+  const it = navItems();
+  if (!it.length) return;
+  sel[screen] = (sel[screen] + d + it.length) % it.length;
+  render();
+  applySel(true);
+}
+function show(s) {
+  if (!SCREENS.includes(s)) s = "title";
+  screen = s;
+  SCREENS.forEach(i => $("#" + i).classList.toggle("on", i === s));
+  history.replaceState(null, "", "#" + s);
+  render();
+  if (s === "title" && S && sel.title === 0) {
+    const items = navItems(), want = S.games.find(g => g.id === S.last_game && g.ready) || S.games.find(g => g.ready);
+    sel.title = want ? items.findIndex(e => e.dataset.game === want.id) : items.findIndex(e => e.dataset.act === "assembly");
+  }
+  if (s === "build") { const i = navItems().findIndex(e => e.matches(".acbtn:not(.sec)")); if (i >= 0) sel.build = i; }
+  applySel(true);
+}
+function switchTab(d) {
+  const n = S ? tabs().length : 0;
+  if (!n) return;
+  tab = (tab + d + n) % n;
+  sel.settings = 0;
+  render(); applySel(true);
+}
+
+// ---------------------------------------------------------------- settings updates
+async function setValue(key, value) {
+  if (S.settings.locked) return flash(LOCKED);
+  if (value === null) delete S.settings.values[key]; else S.settings.values[key] = value;
+  render();
+  const j = await post("settings", {key, value});
+  if (j && j.settings) { S.settings = j.settings; render(); }
+}
+function stepRow(key, d) {
+  const r = findRow(key);
+  if (!r) return;
+  if (r.kind === "choice") {
+    let i = r.values.indexOf(val(r));
+    if (i < 0) i = Math.max(0, r.values.indexOf(r.default));
+    setValue(key, r.values[(i + d + r.values.length) % r.values.length]);
+  } else if (r.kind === "slider") {
+    const cur = Number.isFinite(+val(r)) ? +val(r) : +r.default;
+    const next = Math.max(r.min, Math.min(r.max, r.min + Math.round((cur + d * r.step - r.min) / r.step) * r.step));
+    if (next !== cur) setValue(key, String(next));
+  }
+}
+function resetRow(r) { if (r && r.key in S.settings.values) setValue(r.key, null); }
+
+// ---------------------------------------------------------------- actions
+async function checkGame(game, path) {
+  const g = gameOf(game);
+  path = (path || "").trim();
+  if (!path) return flash(`Type the path to your ${g.title} dump folder or EBOOT, or use Folder / EBOOT.`, true);
+  flash(`Checking ${g.title}.`, false, 20000);
+  const j = await post("game", {game, path});
+  if (j && j.dump) {
+    g.dump = j.dump; dirty[game] = false; flashMsg = null;
+    $(`#s-path-${game}`).value = j.dump.path || path;
+    if (j.dump.status !== "verified") flash(j.dump.message || `The ${g.title} dump can't be used.`, true);
+    else render();
+  }
+}
+const ACT = {
+  async play(el) {
+    const g = gameOf(el.dataset.game), w = why(g);
+    if (w) return flash(w.text, w.bad);
+    if (!(await post("play", {game: g.id}))) return;
+    flash(`Starting ${g.title}.`);
+    await new Promise(r => setTimeout(r, 200));
+    await ACT.exit(null, true);
+  },
+  assembly() { show(S.build.running ? "build" : "setup"); },
+  go(el) { show(el.dataset.to); },
+  async exit(_el, silent = false) {
+    if (!(await post("exit"))) return;
+    exited = true; render();
+    if (!silent) await new Promise(r => setTimeout(r, 90));
+    window.close();
+  },
+  check(el) { checkGame(el.dataset.game, $(`#s-path-${el.dataset.game}`).value); },
+  async browse(el) {
+    const game = el.dataset.game, mode = el.dataset.mode || "folder";
+    const j = await post("game/browse", {game, mode});
+    if (!j) return;
+    if (!j.path) return flash("Nothing chosen. You can also paste the path and press Check.");
+    $(`#s-path-${game}`).value = j.path;
+    checkGame(game, j.path);
+  },
+  async build(el) {
+    if (el.getAttribute("aria-disabled") === "true") {
+      return flash(S.game_running ? "Close the game before building." : "Check a PS3 dump first.", true);
+    }
+    if (await post("build", {from: el.dataset.from})) { S.build.running = true; show("build"); }
+  },
+  stop() { post("build/stop"); },
+  open(el) { post("open", {what: el.dataset.what}); },
+  row(el) {
+    if (S.settings.locked) return flash(LOCKED);
+    const r = findRow(el.dataset.key);
+    if (r) stepRow(r.key, 1);
+  },
+  step(el) {
+    const row = el.closest(".srow");
+    select(row, true);
+    if (S.settings.locked) return flash(LOCKED);
+    stepRow(row.dataset.key, +el.dataset.d);
+  },
+  async resettab() {
+    if (S.settings.locked) return flash(LOCKED);
+    const t = curTab();
+    const j = t && await post("settings/defaults", {tab: t.id});
+    if (j && j.settings) { S.settings = j.settings; render(); flash(`${t.title} settings restored to defaults.`); }
+  },
+  tab(el) { switchTab(+el.dataset.d); },
+  tabto(el) { tab = +el.dataset.i; sel.settings = 0; render(); applySel(true); },
+  back() { act("back"); },
+  default() { act("default"); },
+};
+function activate(el) {
+  if (!S) return;
+  const a = el.dataset.act;
+  if (a && ACT[a]) ACT[a](el);
+}
+function act(a) {
+  if (!S) return;
+  if (a === "up" || a === "down") return move(a === "up" ? -1 : 1);
+  if (a === "back") { if (screen !== "title") show("title"); return; }
+  const cur = navItems()[sel[screen]];
+  if (a === "select") return cur && activate(cur);
+  if (screen === "settings") {
+    if (a === "left" || a === "right") { if (cur && cur.dataset.key) { if (S.settings.locked) return flash(LOCKED); stepRow(cur.dataset.key, a === "left" ? -1 : 1); } return; }
+    if (a === "default") { if (S.settings.locked) return flash(LOCKED); return resetRow(selRow()); }
+    if (a === "tabPrev" || a === "tabNext") return switchTab(a === "tabPrev" ? -1 : 1);
+    return;
+  }
+  if (a === "left" || a === "right") return move(a === "left" ? -1 : 1);
+}
+
+const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "select", Escape: "back",
+              Delete: "default", PageUp: "tabPrev", PageDown: "tabNext", q: "tabPrev", Q: "tabPrev", e: "tabNext", E: "tabNext"};
+addEventListener("keydown", e => {
+  if (!S) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.tagName === "INPUT") {
+    if (e.key === "Enter") { e.preventDefault(); activate(e.target); }
+    else if (e.key === "Escape") { e.preventDefault(); e.target.blur(); act("back"); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); act(e.key === "ArrowUp" ? "up" : "down"); }
+    return;
+  }
+  const a = e.key === "Backspace" ? (screen === "settings" ? "default" : "back") : KEYS[e.key];
+  if (!a) return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
+  e.preventDefault();
+  act(a);
+});
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.tagName === "INPUT") return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
+  e.preventDefault();
+  if (el.matches("[data-nav]")) select(el, true);
+  activate(el);
+});
+document.addEventListener("mouseover", e => {
+  const el = e.target.closest(".trow,.srow");
+  if (el && navItems().includes(el)) select(el, document.activeElement?.tagName !== "INPUT");
+});
+document.addEventListener("focusin", e => {
+  const i = navItems().indexOf(e.target);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; render(); }
+});
+for (const id of ["acv", "acvd"]) $(`#s-path-${id}`).addEventListener("input", () => dirty[id] = true);
+
+// ---------------------------------------------------------------- gamepad
+const PAD = {up: [12], down: [13], left: [14], right: [15], select: [0], back: [1], default: [3], tabPrev: [4], tabNext: [5]};
+const REPEATS = new Set(["up", "down", "left", "right"]);
+const held = {};
+function padLoop(now) {
+  for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!gp) continue;
+    const ax = gp.axes || [];
+    const stick = {up: ax[1] < -0.5, down: ax[1] > 0.5, left: ax[0] < -0.5, right: ax[0] > 0.5};
+    for (const [a, buttons] of Object.entries(PAD)) {
+      const on = buttons.some(b => gp.buttons[b]?.pressed) || !!stick[a], k = gp.index + a, h = held[k];
+      if (on && !h) {
+        const ps = detectGamepadStyle(gp.id);
+        if (lastInputKind !== "gamepad" || lastPadStyle !== ps) { lastInputKind = "gamepad"; lastPadStyle = ps; render(); }
+        held[k] = now + 400; act(a);
+      } else if (on && REPEATS.has(a) && now >= h) { held[k] = now + 110; act(a); }
+      else if (!on) delete held[k];
+    }
+  }
+  requestAnimationFrame(padLoop);
+}
+addEventListener("gamepadconnected", () => render());
+addEventListener("gamepaddisconnected", () => render());
+requestAnimationFrame(padLoop);
+
+// ---------------------------------------------------------------- start
+function fit() { $("#frame").style.transform = `translate(-50%,-50%) scale(${Math.min(innerWidth / 1280, innerHeight / 720)})`; }
+addEventListener("resize", fit); fit();
+(async () => {
+  const [s, sub] = location.hash.slice(1).split("/");
+  screen = SCREENS.includes(s) ? s : "title";
+  $("#" + screen).classList.add("on");
+  render();
+  await poll();
+  if (sub) { const i = tabs().findIndex(t => t.id === sub); if (i >= 0) tab = i; }
+  show(screen);
+})();
+</script>
+</body>
+</html>

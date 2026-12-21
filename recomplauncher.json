@@ -1,0 +1,373 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Venide",
+  "repo": "Zexyen/venide",
+  "inputs": [
+    {
+      "id": "acv",
+      "label": "Your PS3 dump folder (with PS3_GAME) or EBOOT.BIN / EBOOT.elf of Armored Core V (USA), BLUS30516.",
+      "help": "NTSC-U PlayStation 3 release (BLUS30516, Update 01.03 or Disc 01.00). Verified by PARAM.SFO and executable SHA-256. Optional: add the title(s) you own.",
+      "role": "game",
+      "optional": true,
+      "formats": [
+        {
+          "type": "directory"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "bin",
+            "elf"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "BLUS30516"
+        ],
+        "sha256": "6adc2112efb2fde0bdf630802388cd24bd0c3465e994bfb54d37481b9fa3d801"
+      }
+    },
+    {
+      "id": "acvd",
+      "label": "Your PS3 dump folder (with PS3_GAME) or EBOOT.BIN / EBOOT.elf of Armored Core: Verdict Day (USA), BLUS31194.",
+      "help": "NTSC-U PlayStation 3 release (BLUS31194, Update 01.02 or Disc 01.00). Verified by PARAM.SFO and executable SHA-256. Optional: add the title(s) you own.",
+      "role": "game",
+      "optional": true,
+      "formats": [
+        {
+          "type": "directory"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "bin",
+            "elf"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "BLUS31194"
+        ],
+        "sha256": "3fe28771dd4b72a35bc88e86057fdff69223039f791796cd7acfb8817581e24a"
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "venide.exe",
+      "Venide-PC-linux-x64.AppImage",
+      "venide"
+    ],
+    "args": [
+      "--data",
+      "{data}"
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d12": "12.0"
+      }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": {
+        "vulkan": "1.1"
+      }
+    }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/pc_settings.ini"
+        }
+      ]
+    }
+  ],
+  "saves": [
+    "{data}/saves",
+    "{data}/pc_settings.ini"
+  ],
+  "folders": {
+    "data": [
+      {
+        "path": "{data}"
+      }
+    ],
+    "saves": [
+      {
+        "path": "{data}/saves"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
+  },
+  "looks": {
+    "graphics": "vulkan"
+  },
+  "exit_codes": {
+    "65": "The PS3 dump or EBOOT.elf isn't a valid Armored Core V (BLUS30516) or Verdict Day (BLUS31194) executable. Pick your dump again in ASSEMBLY.",
+    "66": "The Armored Core V or Verdict Day game dump or decrypted EBOOT.elf could not be found. Pick your copy again in ASSEMBLY."
+  },
+  "groups": [
+    {
+      "id": "Advanced",
+      "advanced": true
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Window Resolution",
+      "group": "Display",
+      "help": "Host window resolution for the RSX present backend.",
+      "choices": [
+        {
+          "label": "720p (1280x720)",
+          "set": {
+            "resolution": "720p"
+          }
+        },
+        {
+          "label": "1080p (1920x1080)",
+          "set": {
+            "resolution": "1080p"
+          }
+        },
+        {
+          "label": "1440p (2560x1440)",
+          "set": {
+            "resolution": "1440p"
+          }
+        },
+        {
+          "label": "4K (3840x2160)",
+          "set": {
+            "resolution": "2160p"
+          }
+        }
+      ],
+      "defaults": {
+        "resolution": "720p"
+      }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "group": "Display",
+      "help": "Open the game in borderless fullscreen instead of a desktop window.",
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "fullscreen": "off"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "fullscreen": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "fullscreen": "off"
+      }
+    },
+    {
+      "id": "flip_pacing",
+      "label": "Flip Pacing",
+      "group": "Display",
+      "help": "Pace GCM buffer flips evenly on the host frame clock.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "flip_pacing": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "flip_pacing": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "flip_pacing": "on"
+      }
+    },
+    {
+      "id": "audio",
+      "label": "Audio Output",
+      "group": "Audio",
+      "help": "Enable cellAudio host playback for FMOD Ex music, SFX and voices.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "audio": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "audio": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "audio": "on"
+      }
+    },
+    {
+      "id": "audio_mute",
+      "label": "Mute Audio",
+      "group": "Audio",
+      "help": "Keep the audio mixer running while muting speaker output.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "audio_mute": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "audio_mute": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "audio_mute": "off"
+      }
+    },
+    {
+      "id": "audio_buffer_ms",
+      "label": "Audio Buffer (ms)",
+      "group": "Audio",
+      "help": "Extra cellAudio ring latency in milliseconds (0 = runtime default).",
+      "slider": {
+        "key": "audio_buffer_ms",
+        "min": 0,
+        "max": 120,
+        "step": 10,
+        "format": "%d"
+      },
+      "defaults": {
+        "audio_buffer_ms": "0"
+      }
+    },
+    {
+      "id": "keyboard_pad",
+      "label": "Keyboard as Gamepad",
+      "group": "Controls",
+      "help": "Let keyboard keys drive cellPad port 0 when no controller is connected.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "keyboard_pad": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "keyboard_pad": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "keyboard_pad": "on"
+      }
+    },
+    {
+      "id": "guest_shaders",
+      "label": "Guest RSX Shaders",
+      "group": "Advanced",
+      "help": "Translate RSX vertex and fragment programs to SPIR-V on Vulkan.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "guest_shaders": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "guest_shaders": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "guest_shaders": "on"
+      }
+    },
+    {
+      "id": "direct_present",
+      "label": "Direct Present",
+      "group": "Advanced",
+      "help": "Present the Vulkan render target directly without staging readback.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "direct_present": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "direct_present": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "direct_present": "off"
+      }
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS Telemetry",
+      "group": "Advanced",
+      "help": "Log guest flip rate and host present rate once a second.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "fps_counter": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "fps_counter": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "fps_counter": "off"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "Shared Armored Core V & Verdict Day save storage.",
+      "open": "saves"
+    }
+  ]
+}

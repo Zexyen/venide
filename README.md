@@ -29,6 +29,7 @@ Full binary, import, syscall, and SPU comparison: [docs/FINDINGS.md](docs/FINDIN
 
 ```text
 engine/               sp00nznet/ps3recomp submodule (runtime, lifters, RSX/SPU)
+launcher/             Affogato Launcher (affogato.py, settings.json, ui/, tests)
 cmake/
   VenideGame.cmake    Reusable CMake helper for per-game ps3recomp targets
   PortExtensions.cmake Optional build extensions hook
@@ -44,6 +45,7 @@ scripts/
   build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
 docs/
   FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
+recomplauncher.json   RecompLauncher / NEST manifest
 ```
 
 Decrypted ELFs (`games/*/extracted/`), analysis outputs (`games/*/analysis/`),
@@ -91,3 +93,17 @@ python3 scripts/build_venide.py build --game acvd
 Pass `--game acv` or `--game both` to build *Armored Core V* or both titles.
 With no games lifted yet, `cmake -B build -G Ninja && cmake --build build` still
 configures and builds the `venide` launcher and `ps3recomp_runtime`.
+
+## Affogato Launcher
+
+To verify your PS3 dumps, run the build pipeline with live progress, edit
+`pc_settings.ini`, and launch *Armored Core V* or *Verdict Day* from the
+graphical launcher:
+
+```sh
+python3 launcher/affogato.py
+```
+
+The launcher uses Python's standard library only and listens on `127.0.0.1`
+with a per-run token. Pass `--no-window` to print the local URL without opening
+a Chromium app window, or `--release` when running beside prebuilt binaries.

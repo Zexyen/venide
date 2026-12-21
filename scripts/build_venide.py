@@ -60,26 +60,35 @@ def step_decrypt(game_id: str, args: argparse.Namespace) -> None:
     dst_bin = ext_dir / "EBOOT.BIN"
     dst_elf = ext_dir / "EBOOT.elf"
 
-    # Never mutate the user's RPCS3 tree: copy first, then decrypt our copy.
-    shutil.copy2(src, dst_bin)
-    actual_self = sha256_file(dst_bin)
-    expected_self = binfo.get("self_sha256")
-    if expected_self and actual_self != expected_self:
-        print(f"[{game_id}] WARNING: EBOOT.BIN SHA-256 differs from recorded reference:")
-        print(f"  expected: {expected_self}")
-        print(f"  actual:   {actual_self}")
+    with src.open("rb") as f:
+        magic = f.read(4)
 
-    rpcs3 = shutil.which(args.rpcs3)
-    if not rpcs3:
-        sys.exit(f"[{game_id}] '{args.rpcs3}' not found on PATH; decrypt {dst_bin} -> {dst_elf} manually")
+    if magic == b"\x7fELF":
+        # Already decrypted ELF: copy straight to EBOOT.elf without invoking rpcs3.
+        if src.resolve() != dst_elf.resolve():
+            shutil.copy2(src, dst_elf)
+    else:
+        # Never mutate the user's RPCS3 tree: copy first, then decrypt our copy.
+        if src.resolve() != dst_bin.resolve():
+            shutil.copy2(src, dst_bin)
+        actual_self = sha256_file(dst_bin)
+        expected_self = binfo.get("self_sha256")
+        if expected_self and actual_self != expected_self:
+            print(f"[{game_id}] WARNING: EBOOT.BIN SHA-256 differs from recorded reference:")
+            print(f"  expected: {expected_self}")
+            print(f"  actual:   {actual_self}")
 
-    env = os.environ.copy()
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    run_cmd([rpcs3, "--decrypt", str(dst_bin)], env=env)
+        rpcs3 = shutil.which(args.rpcs3)
+        if not rpcs3:
+            sys.exit(f"[{game_id}] '{args.rpcs3}' not found on PATH; decrypt {dst_bin} -> {dst_elf} manually")
 
-    # rpcs3 writes EBOOT.elf beside EBOOT.BIN
-    if not dst_elf.is_file():
-        sys.exit(f"[{game_id}] expected decrypted ELF at {dst_elf}")
+        env = os.environ.copy()
+        env.setdefault("QT_QPA_PLATFORM", "offscreen")
+        run_cmd([rpcs3, "--decrypt", str(dst_bin)], env=env)
+
+        # rpcs3 writes EBOOT.elf beside EBOOT.BIN
+        if not dst_elf.is_file():
+            sys.exit(f"[{game_id}] expected decrypted ELF at {dst_elf}")
 
     actual_elf = sha256_file(dst_elf)
     expected_elf = binfo.get("elf_sha256")
