@@ -141,6 +141,44 @@ def step_analyze(game_id: str, args: argparse.Namespace) -> None:
     ])
 
 
+def detect_dev_flash(binfo: dict, cli_dev_flash: str | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if cli_dev_flash:
+        candidates.append(Path(cli_dev_flash).expanduser())
+    if os.environ.get("PS3_DEV_FLASH"):
+        candidates.append(Path(os.environ["PS3_DEV_FLASH"]).expanduser())
+    if binfo.get("update_root"):
+        upd = Path(binfo["update_root"]).expanduser()
+        candidates.append(upd.parent.parent.parent / "dev_flash")
+    candidates.append(Path.home() / ".config" / "rpcs3" / "dev_flash")
+    for cand in candidates:
+        if (cand / "sys" / "external" / "flashMP3.pic").is_file():
+            return cand
+    return None
+
+
+def is_fmod_mixer_elf(elf_path: Path) -> bool:
+    """Return True for a standalone FMOD SPU mixer ELF (p_vaddr >= 0x1000)."""
+    import struct
+    b = elf_path.read_bytes()
+    if len(b) < 0x34 or b[:4] != b"\x7fELF":
+        return False
+    phoff = struct.unpack_from(">I", b, 0x1C)[0]
+    phent, phnum = struct.unpack_from(">HH", b, 0x2A)
+    exec_va = None
+    for i in range(phnum):
+        o = phoff + i * phent
+        if o + 0x20 > len(b):
+            break
+        pt, _po, pv, _pp, _pfs, _pms, pf, _pa = struct.unpack_from(">IIIIIIII", b, o)
+        if pt == 1 and (pf & 1):
+            exec_va = pv
+            break
+    if exec_va is None or exec_va < 0x1000:
+        return False
+    return (b"Mp3SpuDecode" in b) or (b"PS3_SPURS_Master" in b)
+
+
 def step_lift(game_id: str, args: argparse.Namespace) -> None:
     _, binfo, gdir = load_game(game_id, args.variant)
     elf = gdir / "extracted" / "EBOOT.elf"
@@ -150,29 +188,31 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
     if not funcs_json.is_file():
         funcs_json = adir / "EBOOT.functions.json"
     imports_json = adir / "EBOOT.imports.json"
-    if not elf.is_file() or not funcs_json.is_file() or not imports_json.is_file():
-        sys.exit(f"[{game_id}] missing analysis artifacts; run 'analyze' first")
 
-    rdir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        sys.executable, str(ENGINE_TOOLS / "ppu_lifter.py"), str(elf),
-        "--functions", str(funcs_json),
-        "--hle-stubs", str(imports_json),
-        "--chunks", str(args.chunks),
-        "--resv-open-count",
-        "--output", str(rdir),
-    ]
-    if binfo.get("code_end"):
-        cmd += ["--code-end", str(binfo["code_end"])]
-    if args.jobs:
-        cmd += ["--jobs", str(args.jobs)]
-    run_cmd(cmd)
+    if not args.spu_only:
+        if not elf.is_file() or not funcs_json.is_file() or not imports_json.is_file():
+            sys.exit(f"[{game_id}] missing analysis artifacts; run 'analyze' first")
 
-    if args.spu:
+        rdir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            sys.executable, str(ENGINE_TOOLS / "ppu_lifter.py"), str(elf),
+            "--functions", str(funcs_json),
+            "--hle-stubs", str(imports_json),
+            "--chunks", str(args.chunks),
+            "--resv-open-count",
+            "--output", str(rdir),
+        ]
+        if binfo.get("code_end"):
+            cmd += ["--code-end", str(binfo["code_end"])]
+        if args.jobs:
+            cmd += ["--jobs", str(args.jobs)]
+        run_cmd(cmd)
+
+    if args.spu or args.spu_only:
         spu_elfs = adir / "spu_elfs"
         spu_out = gdir / "spu"
         spu_out.mkdir(parents=True, exist_ok=True)
-        run_cmd([
+        spu_cmd = [
             sys.executable, str(ENGINE_TOOLS / "build_spu_workloads.py"),
             "--images", str(spu_elfs),
             "--lifted", str(spu_out),
@@ -182,8 +222,22 @@ def step_lift(game_id: str, args: argparse.Namespace) -> None:
             "--title", f"venide_{game_id}",
             "--merge-chunks",
             "--const-rodata",
+            "--pic-overlays",
             "--allow-partial",
-        ])
+        ]
+        if args.relift_spu:
+            spu_cmd.append("--relift")
+        for elf_path in sorted(spu_elfs.glob("*.elf")):
+            if is_fmod_mixer_elf(elf_path):
+                spu_cmd += ["--return-entries", elf_path.stem]
+        dev_flash = detect_dev_flash(binfo, args.dev_flash)
+        if dev_flash is not None:
+            mp3_pic = dev_flash / "sys" / "external" / "flashMP3.pic"
+            print(f"[{game_id}] lifting external PIC overlay: {mp3_pic}")
+            spu_cmd += ["--extra-pic", str(mp3_pic)]
+        else:
+            print(f"[{game_id}] note: dev_flash/sys/external/flashMP3.pic not found; MP3 SPU plugin will fall back to SPU_INTERP_UNLIFTED")
+        run_cmd(spu_cmd)
         run_cmd([
             sys.executable, str(ROOT / "scripts" / "lift_spu_jobs.py"),
             "--game", game_id,
@@ -243,14 +297,9 @@ def step_run(game_id: str, args: argparse.Namespace) -> None:
         save_root.mkdir(parents=True, exist_ok=True)
         env["PS3_GAMEDATA_ROOT"] = str(save_root)
     if "PS3_DEV_FLASH" not in env:
-        flash_candidates = []
-        if "PS3_HDD0_ROOT" in env:
-            flash_candidates.append(Path(env["PS3_HDD0_ROOT"]).parent / "dev_flash")
-        flash_candidates.append(Path.home() / ".config" / "rpcs3" / "dev_flash")
-        for cand in flash_candidates:
-            if (cand / "sys" / "external" / "flashMP3.pic").is_file():
-                env["PS3_DEV_FLASH"] = str(cand)
-                break
+        flash = detect_dev_flash(binfo, getattr(args, "dev_flash", None))
+        if flash is not None:
+            env["PS3_DEV_FLASH"] = str(flash)
     env.setdefault("PS3RECOMP_GCM_SPU_PUT_KICK", "1")
     env.setdefault("PS3RECOMP_GCM_PPU_PUT_KICK", "1")
     env.setdefault("GCM_FIFO_SEGMENT", "0x8000")
@@ -287,6 +336,9 @@ def main() -> None:
     ap.add_argument("--chunks", type=int, default=64,
                     help="Number of lifted C++ chunks for ppu_lifter.py (default: 64)")
     ap.add_argument("--spu", action="store_true", help="Also lift embedded SPU ELFs during lift")
+    ap.add_argument("--spu-only", action="store_true", help="Only lift SPU ELFs/PIC overlays/jobs (skip PPU lift)")
+    ap.add_argument("--relift-spu", action="store_true", help="Pass --relift to build_spu_workloads.py")
+    ap.add_argument("--dev-flash", default=None, help="Explicit path to PS3 dev_flash directory (for flashMP3.pic)")
     ap.add_argument("--vulkan", action="store_true", help="Enable PS3RECOMP_RSX_VULKAN on Linux")
     ap.add_argument("--gcc", action="store_true", help="Use default compiler instead of preferring Clang + lld")
     ap.add_argument("--build-type", default=None, help="CMAKE_BUILD_TYPE (default: toolkit -O1)")

@@ -19,6 +19,8 @@
 *.PRX
 *.elf
 *.ELF
+*.pic
+*.PIC
 *.bin
 *.BIN
 *.pam

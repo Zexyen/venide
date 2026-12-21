@@ -260,8 +260,9 @@ Verdict Day as well:
     including **Edge Geometry** (`0x01A25580`, 44,064 B) and `AppJobQueue`
     animation/IK/TOD/collision jobs. `scripts/lift_spu_jobs.py` wraps each at
     `LS 0x0`, lifts all 28 with `spu_lifter.py`, and registers both `+0x50` and
-    `+0x40` FNV-1a-64 fingerprints in `jobmods_register.c` (52 total lifted SPU
-    images in `venide-acv`, 0 SPURS job misses).
+    `+0x40` FNV-1a-64 fingerprints in `jobmods_register.c` (`52` embedded +
+    optional local `flashMP3.pic` = `53` total lifted SPU images in
+    `venide-acv`, 0 SPURS job misses).
 12. **`cellSpursJq` (`AppJobQueue` + `EdgeGeometry_JobQueue`) (`port/common/venide_hle.cpp`)**:
     Populated the real big-endian guest `CellSpursJobQueue` (`+0x10 = ring_ea`,
     `+0x14/+0x16 = depth`, `+0x7A = 1` `isSubmitWithEntryLock`, `+0x580..0x5FF`
@@ -311,11 +312,14 @@ Three independent issues prevented audio playback and muted the mixer after boot
    - FMOD's SPU mixer (`image=4`, `spu_0003_at_01AA1200`) DMA-loads
      runtime-relocated PIC codec/DSP plugins (`spu_0005..spu_0023` and
      `flashMP3.pic`) into `.bss` (`LS 0x14700..0x1CBFF`, e.g. `0x15AE0`,
-     `0x1C458`, `0x16088`, `0x19548`). Without `SPU_INTERP_UNLIFTED=1`, the
-     mixer halted on round #6 when branching into unlifted LS. Defaulting
-     `SPU_INTERP_UNLIFTED=1` (and running `spu_interp_run()` before the
-     `"ending the job"` log in `spu_channels.c`) keeps FMOD's SPU mixer
-     producing continuous 8-channel 48 kHz PCM.
+     `0x1C458`, `0x16088`, `0x19548`). All 19 embedded FMOD PIC plugins plus
+     optional local `/dev_flash/sys/external/flashMP3.pic` are now lifted as
+     native relocatable SPU overlays (via `--pic-overlays`, `--extra-pic`,
+     `--return-entries` for `spu_0003`/`spu_0004`, `.ctors`/`.fixup` target
+     discovery, and `spu_overlay_register_sig_reloc()`). `SPU_INTERP_UNLIFTED=1`
+     remains defaulted only as a fallback when optional local `flashMP3.pic`
+     was absent at lift time (and `SPU_INTERP_UNLIFTED=0` is now honored
+     cleanly to disable the interpreter).
 2. **`CELL_SYSUTIL_BGMPLAYBACK_STATUS` Inversion (`engine/libs/system/cellSysutil.h`)**:
    - PS3 SDK defines `CELL_SYSUTIL_BGMPLAYBACK_STATUS_PLAY = 0` and
      `CELL_SYSUTIL_BGMPLAYBACK_STATUS_STOP = 1`; upstream `ps3recomp` had them
@@ -349,6 +353,7 @@ ahead, real SDL2 audio output).
 | **Parallel 4-Worker `cellSpursJq` Pool & Self-Verifying `JOBCRT Ver13` `.text`/`.rodata` Reuse** | 4-worker `EdgeGeometry_JobQueue` pool (`VENIDE_JQ_WORKERS=4`, matching `DLSpursManager`'s `nSpus=4` Edge rings) with lock-free `raw0` entry peek before `g_jq_pop_mu`, 4-qword spot signature in `spu_workload_dispatch_job`, thread-local `s_job_ctx` preserving `dcache_id`/`coh_listed`, and post-run `memcmp`-verified skip-copy of immutable `[0x220..ro_hi)` (~1.3 KiB restored vs 44.1 KiB). | `port/common/venide_hle.cpp`, `engine/runtime/spu/spurs_job.c`, `spu_workload.c` | Sustains 400,000+ Edge Geometry jobs / 5 s (~2,580 jobs/frame) at **32 us/job** with `0` FIFO resyncs. |
 | **Lock-Free SPU/PPU Coherency, `spu_ch_wake` Dekker Fast Path & Interpreter Page Bitmap** | Enables `--resv-open-count` (`PS3RECOMP_PPU_RESV_OPEN_COUNT=1`) and `PS3RECOMP_SPU_LIVE_HOLDERS=1`, adds Dekker `ch_waiters` fast path in `spu_ch_wake()` (eliminating `pthread_rwlock` + `pthread_cond_broadcast` while holding `spu_lockline_lock()`), short spin before `clock_gettime` in `spu_lockline_lock()`, 64-bit bloom filter in `spu_taskset_line_committed()`, inline `spu_coh_span_reserved()` in `mfc_do_transfer` PUTs, 256-bit lifted-1KB-page fast reject in `spu_interp_run_until()`, and AVX2+FMA PPU VMX (`ppu_vmx.h`). | `engine/runtime/spu/spu_channels.c`, `spu_coherency.c`, `spu_coh_bitmap.h`, `spu_dma.h`, `spu_interp.c`, `spu_workload.c`, `engine/runtime/ppu/ppu_vmx.h` | Cuts `coh_resv` 3x, eliminates lock-line contention spikes, and eliminates per-instruction `spu_lifted_lookup` overhead in FMOD's interpreted PIC DSP. |
 | **Adaptive Flip Pacing & Quiet Non-TTY Logging (`PS3_VERBOSE=0`)** | Defaults `PS3RECOMP_GCM_FLIP_PACING=adaptive`, `GCM_HANDLER_THREAD=1`, `PS3RECOMP_USLEEP_SPIN_US=64`, and `PS3_VERBOSE=0` (avoiding `ps3_log_verbose()`'s non-TTY stderr firehose that previously spammed ~157k `fprintf`+`fflush` calls/sec across one `FILE` lock when launched from GUI/Steam/pipes). | `port/common/venide_runner.cpp`, `port/launcher/venide_main.cpp`, `scripts/build_venide.py` | Prevents 48 ms frame quantization snaps and eliminates `stderr->_lock` serialization (log drops from 190 MB -> 805 KB). |
+| **Native Relocatable SPU PIC Overlays (FMOD DSPs + `flashMP3.pic`)** | Adds `--pic-overlays`, `--extra-pic` (optional local `dev_flash/sys/external/flashMP3.pic`), and `--return-entries` for FMOD mixers (`spu_0003`/`spu_0004`); adds `.ctors`/`.dtors`/`.init_array`/`.fini_array` + `.fixup` target discovery in `find_spu_functions.py`; adds `spu_overlay_register_sig_reloc()`, a 256-bit signature bloom filter + `g_spu_ovl_has_ea` gate in `mfc_do_transfer()`, and `resident_code` dispatch in `spu_dispatch_mt.c`; fixes `SPU_INTERP_UNLIFTED=0` parsing. | `engine/runtime/spu/spu_channels.c`, `spu_coh_bitmap.h`, `spu_dma.h`, `spu_dispatch_mt.c`, `spu_workload.h`, `engine/tools/find_spu_functions.py`, `build_spu_workloads.py`, `scripts/build_venide.py` | Eliminates all SPU interpretation (`49.6M steps/s` idle mixer and `37.7M–56.5M steps/s` live BGM -> **0**); cuts FMOD SPU mixer thread CPU by **85.9%** (`14.61s` -> `2.06s` over 20s, **7.1x faster**; total process CPU `38.88s` -> `26.34s`, **-32.3%**); zero Edge Geometry worker regression (`0.56–0.57s` vs `0.59s`); verified under `SPU_INTERP_UNLIFTED=0` across live `bgm.fsb` MP3 playback with exact audio-peak parity and `0` `SPU_DISPATCH_CACHE=shadow` mismatches (`53` lifted SPU images total in `venide-acv`). |
 
 **Measured Performance (ACV `BLUS30516` `01.03`, Ryzen 7 7800X3D + RADV RX 9070 XT, Vulkan Guest Shaders + Live SDL2 Audio, `PS3_VERBOSE=0`):**
 - **Menus / Title / Setup:** **60+ FPS** (`62.4–62.6 fps` paced on Wayland swapchain, `fifo` ~230 ms / 5 s).

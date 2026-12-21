@@ -429,7 +429,8 @@ int main(int argc, char** argv)
      * - SPU DMA over GCM put wakes the RSX FIFO walker immediately
      * - 32 KiB segmented ring keeps cellGcmSys's auto-recycler off the SPU ring
      * - Guest RSX shader translation + batched draws + direct async present
-     * - Interpreter fallback for FMOD's runtime-relocated SPU DSP/MP3 plugins
+     * - Embedded FMOD DSPs and local flashMP3.pic are natively lifted when available;
+     *   keep SPU_INTERP_UNLIFTED=1 as a fallback if optional firmware PICs are absent
      * - Auto-detect dev_flash for flashMP3.pic so FMOD Ex audio initializes */
     venide_set_default_env("PS3RECOMP_GCM_SPU_PUT_KICK",          "1");
     venide_set_default_env("PS3RECOMP_GCM_PPU_PUT_KICK",          "1");
