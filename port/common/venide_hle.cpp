@@ -57,6 +57,7 @@ void spu_lockline_unlock_ea(uint32_t ea);
 int  spu_coh_is_reserved(uint32_t line);
 void spu_coh_notify_write(uint32_t line);
 void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param);
+void cellSysutil_set_osk_pump(void (*pump)(void));
 extern void (*g_spu_line_commit_hook)(uint32_t line);
 extern void (*g_rsx_main_release_hook)(uint32_t line);
 extern uint64_t (*g_ps3_guest_caller)(uint32_t opd,
@@ -1270,16 +1271,22 @@ static void hle_venide_cellSpursEventFlagClear(ppu_context* ctx)
 }
 
 /* ---------------------------------------------------------------------------
- * 8. cellOskDialog auto-complete (Pilot Name / Team Name text entry)
+ * 8. cellOskDialog -> native keyboard typing (Pilot Name / Team Name / ...)
  *
- * ACV calls cellOskDialogLoadAsync directly without cellOskDialogInit and
- * listens on cellSysutil slot 3 for CELL_SYSUTIL_OSKDIALOG_LOADED (0x502),
- * FINISHED (0x503), and UNLOADED (0x504). ps3recomp's default cellOskDialog.c
- * fails with NOT_INITIALIZED unless Init() was called and does not queue the
- * sysutil lifecycle events when PS3RECOMP_NATIVE_OSK is off.
+ * ACV/ACVD call cellOskDialogLoadAsync directly without cellOskDialogInit and
+ * listen on cellSysutil slot 3 for CELL_SYSUTIL_OSKDIALOG_LOADED (0x502),
+ * FINISHED (0x503), and UNLOADED (0x504). The player types on the host
+ * keyboard (venide_input text entry); FINISHED is queued from the title's own
+ * cellSysutilCheckCallback poll once they press Enter or Esc.
+ * VENIDE_OSK_TEXT, or a run with no window, answers at once instead so
+ * unattended runs (PAD_FILE benchmarks) never wait on a keyboard.
  * ------------------------------------------------------------------------- */
-static char     g_osk_text[128] = "Raven";
-static uint32_t g_osk_limit     = 64;
+static uint16_t g_osk_text[513];          /* host-endian UTF-16 answer */
+static uint32_t g_osk_len    = 0;
+static uint32_t g_osk_limit  = 32;
+static int32_t  g_osk_result = 0;         /* CELL_OSKDIALOG_INPUT_FIELD_RESULT_* */
+static bool     g_osk_typing = false;
+static bool     g_osk_abort  = false;
 
 static void venide_osk_queue_all(uint32_t status)
 {
@@ -1288,60 +1295,100 @@ static void venide_osk_queue_all(uint32_t status)
     }
 }
 
+static void venide_osk_read16(uint32_t ea, uint16_t out[513])
+{
+    uint32_t n = 0;
+    for (; ea && n < 512u; n++) {
+        if (!(out[n] = vm_read16(ea + n * 2u))) break;
+    }
+    out[n] = 0;
+}
+
+/* Collect a finished entry. Runs on the guest thread only. */
+static void venide_osk_collect(void)
+{
+    const bool ok = venide_input_text_state() == VENIDE_TEXT_OK;
+    g_osk_len    = venide_input_text_end(g_osk_text, g_osk_limit);
+    g_osk_result = g_osk_abort ? 2 /* ABORT */
+                 : !ok         ? 1 /* CANCELED */
+                 : g_osk_len   ? 0 /* OK */
+                               : 3 /* NO_INPUT_TEXT */;
+    g_osk_typing = false;
+    std::printf("[venide/osk] entry finished: result=%d len=%u\n", g_osk_result, g_osk_len);
+    venide_osk_queue_all(0x0503u /* CELL_SYSUTIL_OSKDIALOG_FINISHED */);
+}
+
+static void venide_osk_pump(void)
+{
+    if (g_osk_typing && venide_input_text_state() != VENIDE_TEXT_TYPING) venide_osk_collect();
+}
+
 static void hle_venide_cellOskDialogLoadAsync(ppu_context* ctx)
 {
     uint32_t info_ea = (uint32_t)ctx->gpr[5];
-    uint32_t msg_ea  = info_ea ? vm_read32(info_ea + 0u) : 0u;
-    uint32_t init_ea = info_ea ? vm_read32(info_ea + 4u) : 0u;
     uint32_t limit   = info_ea ? vm_read32(info_ea + 8u) : 32u;
-    if (limit == 0 || limit > 127u) limit = 32u;
+    if (limit == 0) limit = 32u;
+    if (limit > 512u) limit = 512u;
     g_osk_limit = limit;
+    g_osk_abort = false;
 
-    char prompt[128] = {};
-    if (msg_ea) {
-        for (uint32_t i = 0; i < 127u; i++) {
-            uint16_t ch = vm_read16(msg_ea + i * 2u);
-            if (!ch) break;
-            prompt[i] = (ch < 128u) ? (char)ch : '?';
-        }
-    }
-    char init_txt[128] = {};
-    if (init_ea) {
-        for (uint32_t i = 0; i < 127u; i++) {
-            uint16_t ch = vm_read16(init_ea + i * 2u);
-            if (!ch) break;
-            init_txt[i] = (ch < 128u) ? (char)ch : '?';
-        }
-    }
+    static uint16_t prompt[513], init_txt[513];
+    venide_osk_read16(info_ea ? vm_read32(info_ea + 0u) : 0u, prompt);
+    venide_osk_read16(info_ea ? vm_read32(info_ea + 4u) : 0u, init_txt);
 
     const char* env_txt = std::getenv("VENIDE_OSK_TEXT");
-    const char* chosen  = (env_txt && env_txt[0]) ? env_txt
-                        : (init_txt[0] ? init_txt : "Raven");
-    std::snprintf(g_osk_text, sizeof(g_osk_text), "%s", chosen);
-    if (std::strlen(g_osk_text) > limit) g_osk_text[limit] = '\0';
-
-    std::printf("[venide/osk] LoadAsync(prompt=\"%s\" init=\"%s\" limit=%u) -> \"%s\"\n",
-                prompt, init_txt, limit, g_osk_text);
+    const bool  scripted = env_txt && env_txt[0];
     venide_osk_queue_all(0x0502u /* CELL_SYSUTIL_OSKDIALOG_LOADED */);
-    venide_osk_queue_all(0x0503u /* CELL_SYSUTIL_OSKDIALOG_FINISHED */);
+    if (!scripted && venide_input_text_begin(prompt, init_txt, limit)) {
+        g_osk_typing = true;
+        cellSysutil_set_osk_pump(venide_osk_pump);
+        std::printf("[venide/osk] LoadAsync(limit=%u): type in the game window, Enter = OK, Esc = cancel\n", limit);
+    } else {
+        /* Unattended: the scripted text, else the title's own default, else "Raven". */
+        const char* fallback = scripted ? env_txt : "Raven";
+        g_osk_len = 0;
+        if (scripted || !init_txt[0]) {
+            for (; fallback[g_osk_len] && g_osk_len < limit; g_osk_len++)
+                g_osk_text[g_osk_len] = (uint16_t)(unsigned char)fallback[g_osk_len];
+        } else {
+            for (; init_txt[g_osk_len] && g_osk_len < limit; g_osk_len++)
+                g_osk_text[g_osk_len] = init_txt[g_osk_len];
+        }
+        g_osk_result = 0;
+        g_osk_typing = false;
+        std::printf("[venide/osk] LoadAsync(limit=%u) answered unattended (len=%u)\n", limit, g_osk_len);
+        venide_osk_queue_all(0x0503u /* CELL_SYSUTIL_OSKDIALOG_FINISHED */);
+    }
+    ctx->gpr[3] = 0;
+}
+
+static void hle_venide_cellOskDialogAbort(ppu_context* ctx)
+{
+    if (g_osk_typing) {
+        g_osk_abort = true;
+        venide_input_text_cancel(); /* the pump then reports FINISHED */
+    }
     ctx->gpr[3] = 0;
 }
 
 static void hle_venide_cellOskDialogUnloadAsync(ppu_context* ctx)
 {
+    if (g_osk_typing) { /* unloaded under the player's hands: same as an abort */
+        g_osk_abort = true;
+        venide_input_text_cancel();
+        venide_osk_collect();
+    }
     uint32_t res_ea = (uint32_t)ctx->gpr[3];
     if (res_ea) {
-        uint32_t len    = (uint32_t)std::strlen(g_osk_text);
-        if (len > g_osk_limit) len = g_osk_limit;
+        uint32_t len    = g_osk_result == 0 ? g_osk_len : 0u;
         uint32_t str_ea = vm_read32(res_ea + 8u);
-        vm_write32(res_ea + 0u, 0u /* CELL_OSKDIALOG_INPUT_FIELD_RESULT_OK */);
+        vm_write32(res_ea + 0u, (uint32_t)g_osk_result);
         vm_write32(res_ea + 4u, len);
         if (str_ea) {
-            for (uint32_t i = 0; i <= len; i++) {
-                vm_write16(str_ea + i * 2u, (uint16_t)(unsigned char)g_osk_text[i]);
-            }
+            for (uint32_t i = 0; i < len; i++) vm_write16(str_ea + i * 2u, g_osk_text[i]);
+            vm_write16(str_ea + len * 2u, 0);
         }
-        std::printf("[venide/osk] UnloadAsync -> OK \"%s\" (len=%u)\n", g_osk_text, len);
+        std::printf("[venide/osk] UnloadAsync -> result=%d len=%u\n", g_osk_result, len);
     }
     venide_osk_queue_all(0x0504u /* CELL_SYSUTIL_OSKDIALOG_UNLOADED */);
     ctx->gpr[3] = 0;
@@ -1954,10 +2001,10 @@ extern "C" void venide_hle_register_common(void)
     ps3_hle_register_ctx(0x9AB20793u, "cellPamfReaderGetStreamTypeAndChannel",    hle_venide_cellPamfReaderGetStreamTypeAndChannel);
     ps3_hle_register_ctx(0x67FD273Bu, "cellPamfReaderGetStreamInfo",              hle_venide_cellPamfReaderGetStreamInfo);
 
-    /* cellOskDialog auto-complete with sysutil lifecycle events */
+    /* cellOskDialog: native keyboard typing with sysutil lifecycle events */
     ps3_hle_register_ctx(0x7FCFC915u, "cellOskDialogLoadAsync",                   hle_venide_cellOskDialogLoadAsync);
     ps3_hle_register_ctx(0x3D1E1931u, "cellOskDialogUnloadAsync",                 hle_venide_cellOskDialogUnloadAsync);
-    ps3_hle_register_ctx(0xB6D84526u, "cellOskDialogAbort",                       hle_venide_cellOskDialogOk);
+    ps3_hle_register_ctx(0xB6D84526u, "cellOskDialogAbort",                       hle_venide_cellOskDialogAbort);
     ps3_hle_register_ctx(0x7F21C918u, "cellOskDialogAddSupportLanguage",          hle_venide_cellOskDialogOk);
 
     /* cellSpursJq (AppJobQueue + EdgeGeometry_JobQueue) */

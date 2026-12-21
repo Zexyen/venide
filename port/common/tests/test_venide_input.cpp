@@ -308,11 +308,80 @@ static void test_capture_escape_and_merge()
 #endif
 }
 
+static void test_text_entry()
+{
+#if defined(VENIDE_INPUT_SDL2)
+    const uint32_t ea = 0x2000;
+    venide_input_test::clear_all_inputs();
+    venide_input_test::g_window_focused.store(true);
+    venide_input_attach_window("Armored Core V");
+
+    auto type = [](const char* utf8) {
+        SDL_Event ev{};
+        ev.type = SDL_TEXTINPUT;
+        std::snprintf(ev.text.text, sizeof(ev.text.text), "%s", utf8);
+        s_installed_filter(nullptr, &ev);
+    };
+    auto tap = [](uint16_t code) {
+        venide_input_test::handle_key_event(code, true, false);
+        venide_input_test::handle_key_event(code, false, false);
+    };
+
+    /* Text events outside an entry are ignored */
+    type("x");
+    assert(venide_input_text_state() == VENIDE_TEXT_IDLE);
+
+    const uint16_t prompt[] = { 'N', 'a', 'm', 'e', 0 };
+    const uint16_t initial[] = { 'R', 'a', 0 };
+    assert(venide_input_text_begin(prompt, initial, 5) == 1);
+    venide_input_frame_tick();
+    assert(s_win_title.find("Name: Ra_") != std::string::npos);
+
+    /* Typing edits the text, respects the limit, and never reaches pad or cellKb */
+    s_kb_received.clear();
+    type("v\xC3\xA9nX");          /* v, U+00E9, n, then X is over the limit of 5 */
+    tap(kCodeBackspace);
+    type("\xF0\x9F\x98\x80");     /* non-BMP is dropped */
+    venide_input_test::handle_key_event(kCodeW, true, false);
+    init_neutral_pad(ea, 8);
+    venide_input_merge_pad(ea, 8);
+    assert(rd_word(ea, kOffAnalogLeftY) == 128);
+    venide_input_flush_kb();
+    assert(s_kb_received.empty());
+    venide_input_frame_tick();
+    assert(s_win_title.find("Name: Rav\xC3\xA9_") != std::string::npos);
+
+    /* Enter confirms; the text comes back as UTF-16 and the title is restored */
+    assert(venide_input_text_state() == VENIDE_TEXT_TYPING);
+    tap(kCodeReturn);
+    assert(venide_input_text_state() == VENIDE_TEXT_OK);
+    uint16_t out[8] = {};
+    assert(venide_input_text_end(out, 8) == 4);
+    assert(out[0] == 'R' && out[1] == 'a' && out[2] == 'v' && out[3] == 0x00E9);
+    assert(venide_input_text_state() == VENIDE_TEXT_IDLE);
+    venide_input_frame_tick();
+    assert(s_win_title == "Armored Core V");
+
+    /* Esc cancels and yields no text */
+    assert(venide_input_text_begin(nullptr, initial, 5) == 1);
+    tap(kCodeEscape);
+    assert(venide_input_text_state() == VENIDE_TEXT_CANCELLED);
+    assert(venide_input_text_end(out, 8) == 0);
+
+    /* A title abort cancels too */
+    assert(venide_input_text_begin(nullptr, nullptr, 5) == 1);
+    venide_input_text_cancel();
+    assert(venide_input_text_state() == VENIDE_TEXT_CANCELLED);
+    assert(venide_input_text_end(out, 8) == 0);
+#endif
+}
+
 int main()
 {
     test_config_and_key_names();
     test_native_mouse_camera_math();
     test_capture_escape_and_merge();
+    test_text_entry();
     std::printf("test_venide_input: ALL PASSED\n");
     return 0;
 }

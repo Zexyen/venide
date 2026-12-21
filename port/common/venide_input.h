@@ -52,6 +52,21 @@ int venide_input_consume_mouse_pitch(float* out_dpitch_rad);
  * cellKbRead() / cellKbGetData(). */
 void venide_input_flush_kb(void);
 
+/* Native text entry, in place of the PS3 on-screen keyboard. The player types
+ * on the host keyboard; Enter confirms, Esc cancels, the window title shows the
+ * prompt and the text. While one is up, keys reach neither cellPad nor cellKb. */
+enum { VENIDE_TEXT_IDLE = 0, VENIDE_TEXT_TYPING, VENIDE_TEXT_OK, VENIDE_TEXT_CANCELLED };
+
+/* Starts an entry. prompt/initial are NUL-terminated host-endian UTF-16 (may be
+ * NULL), limit is in UTF-16 units. Returns 0 when there is no window to type in. */
+int venide_input_text_begin(const uint16_t* prompt, const uint16_t* initial, uint32_t limit);
+int venide_input_text_state(void);
+/* Ends a still-open entry as cancelled (the title aborted its dialog). */
+void venide_input_text_cancel(void);
+/* Closes the entry: copies up to cap units of confirmed text into out (no
+ * terminator) and returns the count, 0 when it was cancelled. */
+uint32_t venide_input_text_end(uint16_t* out, uint32_t cap);
+
 #ifdef __cplusplus
 }
 #endif

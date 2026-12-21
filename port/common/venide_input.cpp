@@ -408,6 +408,15 @@ static std::vector<KbEvent> g_kb_queue;
 
 static std::string g_base_title = "Venide";
 
+/* Native text entry (stands in for the PS3 on-screen keyboard). The window
+ * thread types into g_text, the guest thread starts and collects it. */
+static std::mutex        g_text_mu;
+static std::u16string    g_text, g_text_prompt;
+static uint32_t          g_text_limit = 0;
+static std::atomic<int>  g_text_state{VENIDE_TEXT_IDLE};
+static std::atomic<bool> g_title_dirty{false};
+static std::atomic<bool> g_window_attached{false};
+
 #if defined(VENIDE_INPUT_SDL2)
 static SDL_Window* g_sdl_window = nullptr;
 #elif defined(_WIN32)
@@ -610,10 +619,98 @@ static void queue_kb_event(uint16_t hid_code, int pressed)
     }
 }
 
+/* One typed UTF-16 unit from the host's text events. */
+static void text_put(char16_t ch)
+{
+    /* shortcut: BMP only, so emoji and other surrogate pairs are dropped; store pairs if a title needs them. */
+    if (ch < 0x20 || ch == 0x7F || (ch >= 0xD800 && ch <= 0xDFFF)) return;
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    if (g_text_state.load() != VENIDE_TEXT_TYPING || g_text.size() >= g_text_limit) return;
+    g_text.push_back(ch);
+    g_title_dirty.store(true);
+}
+
+static void text_put_utf8(const char* s)
+{
+    for (auto* p = reinterpret_cast<const unsigned char*>(s); *p; ) {
+        uint32_t cp = *p++;
+        int n = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : cp >= 0xC0 ? 1 : 0;
+        cp &= n ? (0x3Fu >> n) : 0x7Fu;
+        while (n-- > 0 && (*p & 0xC0) == 0x80) cp = (cp << 6) | (*p++ & 0x3Fu);
+        if (cp <= 0xFFFF) text_put(static_cast<char16_t>(cp));
+    }
+}
+
+static void utf8_append(std::string& out, char16_t c)
+{
+    if (c < 0x20) c = u' '; /* prompts carry line breaks */
+    if (c < 0x80) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+/* True while a text entry is up: the key edits the text and must not reach
+ * cellKb or the mouse-capture hotkeys. */
+static bool text_key(uint16_t code, bool pressed)
+{
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    const int st = g_text_state.load();
+    if (st == VENIDE_TEXT_IDLE) return false;
+    if (st != VENIDE_TEXT_TYPING || !pressed) return true;
+    if (code == kCodeBackspace) {
+        if (!g_text.empty()) g_text.pop_back();
+    } else if (code == kCodeReturn || code == kCodeKpEnter) {
+        g_text_state.store(VENIDE_TEXT_OK);
+    } else if (code == kCodeEscape) {
+        g_text_state.store(VENIDE_TEXT_CANCELLED);
+    }
+#if defined(__APPLE__)
+    /* shortcut: macOS polls key state and gets no text events, so only US-layout
+     * letters, digits and space can be typed; add an NSEvent monitor for more. */
+    else if (!g_down[kCodeLCtrl].load() && g_text.size() < g_text_limit) {
+        const bool shift = g_down[kCodeLShift].load() || g_down[kCodeRShift].load();
+        char16_t c = 0;
+        if (code >= kCodeA && code <= kCodeZ)      c = static_cast<char16_t>((shift ? u'A' : u'a') + (code - kCodeA));
+        else if (code >= kCode1 && code <= kCode9) c = static_cast<char16_t>(u'1' + (code - kCode1));
+        else if (code == kCode0)                   c = u'0';
+        else if (code == kCodeSpace)               c = u' ';
+        if (c) g_text.push_back(c);
+    }
+#endif
+    g_title_dirty.store(true);
+    return true;
+}
+
+static std::string current_title()
+{
+    std::string t = g_base_title;
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    if (g_text_state.load() == VENIDE_TEXT_TYPING) {
+        t += "  [";
+        for (char16_t c : g_text_prompt) utf8_append(t, c);
+        t += ": ";
+        for (char16_t c : g_text) utf8_append(t, c);
+        t += "_  |  Enter = OK, Esc = Cancel]";
+    } else if (g_mouse_captured.load(std::memory_order_acquire)) {
+        t += "  [Mouse Locked — ";
+        t += key_name_of(g_cfg.binds[ACT_MOUSE_CAPTURE]);
+        t += " / Esc to release]";
+    }
+    return t;
+}
+
 static void handle_key_event(uint16_t code, bool pressed, bool repeat)
 {
     if (code == kCodeNone || code >= kCodeMax) return;
     g_down[code].store(pressed ? 1 : 0, std::memory_order_relaxed);
+    if (text_key(code, pressed)) return;
 
     if (code <= 0xFFu && !repeat) {
         queue_kb_event(code, pressed ? 1 : 0);
@@ -779,6 +876,9 @@ static int SDLCALL venide_sdl_event_filter(void* /*userdata*/, SDL_Event* e)
             handle_key_event(sc, false, false);
             return 1;
         }
+        case SDL_TEXTINPUT:
+            text_put_utf8(e->text.text);
+            return 1;
         case SDL_MOUSEMOTION: {
             if (!g_sdl_window && e->motion.windowID) {
                 g_sdl_window = SDL_GetWindowFromID(e->motion.windowID);
@@ -826,16 +926,13 @@ static void platform_apply_capture_on_window_thread(bool want)
     }
     if (SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE) == 0) {
         g_mouse_captured.store(want, std::memory_order_release);
-        if (g_sdl_window) {
-            if (want) {
-                std::string t = g_base_title + "  [Mouse Locked — " +
-                                key_name_of(g_cfg.binds[ACT_MOUSE_CAPTURE]) + " / Esc to release]";
-                SDL_SetWindowTitle(g_sdl_window, t.c_str());
-            } else {
-                SDL_SetWindowTitle(g_sdl_window, g_base_title.c_str());
-            }
-        }
+        g_title_dirty.store(true);
     }
+}
+
+static void platform_set_title(const std::string& utf8)
+{
+    if (g_sdl_window) SDL_SetWindowTitle(g_sdl_window, utf8.c_str());
 }
 
 #elif defined(_WIN32)
@@ -908,6 +1005,9 @@ static LRESULT CALLBACK venide_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             if (wp == VK_ESCAPE) return 0;
             break;
         }
+        case WM_CHAR:
+            text_put(static_cast<char16_t>(wp));
+            break;
         case WM_INPUT: {
             UINT sz = 0;
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &sz, sizeof(RAWINPUTHEADER)) == 0 &&
@@ -950,7 +1050,7 @@ static LRESULT CALLBACK venide_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARA
         default:
             break;
     }
-    return CallWindowProcA(g_win_prev_proc, hwnd, msg, wp, lp);
+    return CallWindowProcW(g_win_prev_proc, hwnd, msg, wp, lp);
 }
 
 static BOOL CALLBACK venide_find_thread_hwnd(HWND hwnd, LPARAM lp)
@@ -972,15 +1072,20 @@ static void platform_apply_capture_on_window_thread(bool want)
         RECT clip{ tl.x, tl.y, br.x, br.y };
         ClipCursor(&clip);
         while (ShowCursor(FALSE) >= 0) {}
-        std::string t = g_base_title + "  [Mouse Locked - " +
-                        key_name_of(g_cfg.binds[ACT_MOUSE_CAPTURE]) + " / Esc to release]";
-        SetWindowTextA(g_win_hwnd, t.c_str());
     } else {
         ClipCursor(nullptr);
         while (ShowCursor(TRUE) < 0) {}
-        SetWindowTextA(g_win_hwnd, g_base_title.c_str());
     }
     g_mouse_captured.store(want, std::memory_order_release);
+    g_title_dirty.store(true);
+}
+
+static void platform_set_title(const std::string& utf8)
+{
+    if (!g_win_hwnd) return;
+    std::wstring w(utf8.size() + 1, L'\0'); /* never more UTF-16 units than UTF-8 bytes */
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, w.data(), static_cast<int>(w.size()));
+    SetWindowTextW(g_win_hwnd, w.c_str());
 }
 
 #elif defined(__APPLE__)
@@ -1054,6 +1159,8 @@ static void platform_apply_capture_on_window_thread(bool want)
     g_mouse_captured.store(want, std::memory_order_release);
 }
 
+static void platform_set_title(const std::string&) {} /* shortcut: no title feedback on macOS, typing is blind there */
+
 #endif
 
 } // namespace
@@ -1100,13 +1207,16 @@ extern "C" void venide_input_attach_window(const char* base_title)
     g_sdl_window = SDL_GetKeyboardFocus();
     if (!g_sdl_window) g_sdl_window = SDL_GetMouseFocus();
     SDL_SetEventFilter(venide_sdl_event_filter, nullptr);
+    g_window_attached.store(true);
 #elif defined(_WIN32)
     HWND hwnd = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), venide_find_thread_hwnd, reinterpret_cast<LPARAM>(&hwnd));
     if (hwnd) {
         g_win_hwnd = hwnd;
         g_win_prev_proc = reinterpret_cast<WNDPROC>(
-            SetWindowLongPtrA(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(venide_win_wndproc)));
+            /* W, not A: a Unicode subclass gets WM_CHAR as UTF-16 instead of the ANSI code page. */
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(venide_win_wndproc)));
+        g_window_attached.store(true);
         RAWINPUTDEVICE rid{};
         rid.usUsagePage = 0x01; /* HID_USAGE_PAGE_GENERIC */
         rid.usUsage     = 0x02; /* HID_USAGE_GENERIC_MOUSE */
@@ -1114,6 +1224,8 @@ extern "C" void venide_input_attach_window(const char* base_title)
         rid.hwndTarget  = hwnd;
         RegisterRawInputDevices(&rid, 1, sizeof(rid));
     }
+#else
+    g_window_attached.store(true);
 #endif
 
     if (g_cfg.enabled && g_cfg.mouse_look && g_cfg.capture_mode == CaptureMode::Always) {
@@ -1133,6 +1245,48 @@ extern "C" void venide_input_frame_tick(void)
             platform_apply_capture_on_window_thread(want);
         }
     }
+    if (g_title_dirty.exchange(false)) platform_set_title(current_title());
+}
+
+extern "C" int venide_input_text_begin(const uint16_t* prompt, const uint16_t* initial, uint32_t limit)
+{
+    if (!g_window_attached.load()) return 0; /* headless: nobody could type */
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    g_text.clear();
+    g_text_prompt.clear();
+    for (; prompt && *prompt; ++prompt) g_text_prompt.push_back(static_cast<char16_t>(*prompt));
+    for (; initial && *initial && g_text.size() < limit; ++initial) g_text.push_back(static_cast<char16_t>(*initial));
+    g_text_limit = limit;
+    g_text_state.store(VENIDE_TEXT_TYPING);
+    g_title_dirty.store(true);
+    return 1;
+}
+
+extern "C" int venide_input_text_state(void)
+{
+    return g_text_state.load();
+}
+
+extern "C" void venide_input_text_cancel(void)
+{
+    int typing = VENIDE_TEXT_TYPING;
+    g_text_state.compare_exchange_strong(typing, VENIDE_TEXT_CANCELLED);
+}
+
+extern "C" uint32_t venide_input_text_end(uint16_t* out, uint32_t cap)
+{
+    uint32_t n = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_text_mu);
+        if (g_text_state.load() == VENIDE_TEXT_OK) {
+            for (; out && n < cap && n < g_text.size(); ++n) out[n] = g_text[n];
+        }
+        g_text.clear();
+        g_text_state.store(VENIDE_TEXT_IDLE);
+        g_title_dirty.store(true);
+    }
+    clear_all_inputs(); /* the Enter that confirmed must not land on a pad bind */
+    return n;
 }
 
 extern "C" int venide_input_is_enabled(void)
@@ -1201,6 +1355,7 @@ extern "C" void venide_input_merge_pad(uint32_t data_ea, int32_t len)
 {
     if (!g_cfg.enabled || !data_ea || len <= 0 || !vm_base) return;
     if (!g_window_focused.load(std::memory_order_acquire)) return;
+    if (g_text_state.load() != VENIDE_TEXT_IDLE) return; /* typing a name is not piloting */
 
     const uint64_t t_ms = now_ms();
     auto active = [&](ActionId a) -> bool {

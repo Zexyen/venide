@@ -235,12 +235,16 @@ Verdict Day as well:
    A 512-slot pool that recycles on `cellSpursEventFlagDetachLv2EventQueue` and
    chains `g_spu_line_commit_hook` / `g_rsx_main_release_hook` eliminates
    `CELL_SPURS_TASK_ERROR_NOMEM` stalls.
-8. **`cellOskDialog` Auto-Complete (`port/common/venide_hle.cpp`)**: ACV calls
-   `cellOskDialogLoadAsync` directly without `cellOskDialogInit` and listens on
-   sysutil slot 3 for `0x502` (`LOADED`), `0x503` (`FINISHED`), and `0x504`
-   (`UNLOADED`). Auto-completing with `"Raven"` (overridable via
-   `VENIDE_OSK_TEXT`) and queueing lifecycle events across slots `0..3`
-   completes Pilot Name entry cleanly.
+8. **`cellOskDialog` Native Keyboard Typing (`port/common/venide_hle.cpp`,
+   `port/common/venide_input.cpp`)**: ACV/ACVD call `cellOskDialogLoadAsync`
+   directly without `cellOskDialogInit` and listen on sysutil slot 3 for `0x502`
+   (`LOADED`), `0x503` (`FINISHED`), and `0x504` (`UNLOADED`). The player types
+   on the host keyboard (SDL text events on Linux, `WM_CHAR` on Windows); the
+   window title shows the prompt and the text, Enter confirms, Esc cancels, and
+   keys stay off `cellPad`/`cellKb` meanwhile. `FINISHED` is queued from the
+   title's own `cellSysutilCheckCallback` poll. `VENIDE_OSK_TEXT`, or a run
+   with no window, answers at once (falling back to the title's default text,
+   then `"Raven"`) so unattended runs never wait on a keyboard.
 9. **Thread-Safe SPURS Task Dispatch & Priority Event Queues (`engine` fork `Zexyen/ps3recomp@venide`)**:
    Replaced racy globals `g_ydkj_real_taskset_ea` / `g_ydkj_real_taskid` in
    `cellSpursCreateTask` with `spu_workload_dispatch_async_for_task()` so
