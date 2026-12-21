@@ -1,0 +1,41 @@
+{
+  "id": "acv",
+  "name": "Armored Core V (BLUS30516)",
+  "title": "Armored Core V",
+  "title_id": "BLUS30516",
+  "np_comm_id": "NPWR03050_00",
+  "version": "0.1.0-dev",
+  "target_build": "update_103",
+  "builds": {
+    "disc_100": {
+      "app_ver": "01.00",
+      "ps3_system_ver": "04.0100",
+      "source_eboot": "~/.config/rpcs3/games/Armored Core V [BLUS30516]/PS3_GAME/USRDIR/EBOOT.BIN",
+      "vfs_root": "~/.config/rpcs3/games/Armored Core V [BLUS30516]",
+      "self_sha256": "7860b4937847e067594673eeccdf9ef91d245060e69bf906f8b878c617f8520b",
+      "elf_sha256": "16e853dd189f44ba36f6a13a9ce2ad6ad11314305570950e98e7e52d2879bb7d",
+      "code_end": "0x018C18F8"
+    },
+    "update_103": {
+      "app_ver": "01.03",
+      "ps3_system_ver": "04.5300",
+      "source_eboot": "~/.config/rpcs3/dev_hdd0/game/BLUS30516/USRDIR/EBOOT.BIN",
+      "vfs_root": "~/.config/rpcs3/games/Armored Core V [BLUS30516]",
+      "update_root": "~/.config/rpcs3/dev_hdd0/game/BLUS30516",
+      "self_sha256": "ed6aa18af59d601483adb19c372b969102724cc6c54e8b25832fc3094c5e7cd4",
+      "elf_sha256": "6adc2112efb2fde0bdf630802388cd24bd0c3465e994bfb54d37481b9fa3d801",
+      "code_end": "0x0190C0C0"
+    }
+  },
+  "release": {
+    "name": "Venide-PC",
+    "app_name": "Venide",
+    "github": "Zexyen/venide"
+  },
+  "layout": {
+    "stack_top": "0x0FF00000",
+    "stack_size": "0x00100000",
+    "entry_opd": "0x01C06108",
+    "module_toc": "0x01D0E298"
+  }
+}

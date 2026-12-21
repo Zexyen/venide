@@ -1,0 +1,221 @@
+# Venide: Armored Core V & Verdict Day Findings
+
+Initial binary, firmware import, LV2 syscall, SPU image, middleware, and asset
+comparison between *Armored Core V* (`BLUS30516`, NTSC-U) and *Armored Core:
+Verdict Day* (`BLUS31194`, NTSC-U) evaluated against
+[sp00nznet/ps3recomp](https://github.com/sp00nznet/ps3recomp).
+
+## Architectural Decision
+
+**Layout:** One shared repository (**Venide**), **two separate game executables**
+(`venide-acv` and `venide-acvd`) plus a unified launcher (`venide`).
+
+- **Why one shared repo (like Layered, not split like Phobos/Deimos):**
+  - Both titles run on the same **Dantelion2** engine (`ACVD` builds out of
+    `F:\Build\ACV2_root\ACV\...`) and the exact same middleware stack (FMOD Ex,
+    Sony Edge Zlib 1.2.3 SPU, `cellSail`/PAMF, Lua 5.0.2, OpenSSL 0.9.8o).
+  - **100% of ACV's 28 imported libraries** and **98.5% (469 / 476) of its
+    firmware imports** are identical in ACVD.
+  - **64 / 65 LV2 syscalls** are shared (and **100%** are implemented in
+    `ps3recomp`).
+  - **124 / 129 missing HLE NIDs** in `ps3recomp` are shared across both titles,
+    so every HLE fix benefits both games immediately.
+  - ACVD natively imports ACV saves (`BLUS30516_00` -> `BLUS31194_00`), which a
+    shared VFS / save directory handles cleanly.
+- **Why two executables (unlike Layered's single monolithic binary):**
+  - Combined PPU scale is **~95,300+ OPD functions (~54 MiB PPC `.text`)** —
+    roughly 6.5x Layered's AC3 + Silent Line (~14.5k MIPS functions).
+  - Only **1 / 24** embedded SPU ELFs is byte-identical due to the PS3 SDK 3.70
+    -> 4.20 bump, so combining into one binary saves almost no code size.
+  - `ps3recomp`'s scaffold (`ppu_loader.cpp`, `ppu_hle.cpp`, `ppu_fs.cpp`,
+    `ppu_sysprx.cpp`) compiles against a single `ppu_recomp.h` per target. Two
+    targets let us consume upstream `ps3recomp` cleanly without patching the
+    loader to host two 48k-function images in one process.
+
+---
+
+## Executables & Metadata
+
+Inspected from local NTSC-U dumps (`BLUS30516` and `BLUS31194`):
+
+| Field | ACV Disc `01.00` | ACV Update `01.03` | ACVD Disc `01.00` | ACVD Update `01.02` |
+| --- | --- | --- | --- | --- |
+| **Title ID** | `BLUS30516` | `BLUS30516` | `BLUS31194` | `BLUS31194` |
+| **`NP_COMMUNICATION_ID`** | `NPWR03050_00` | `NPWR03050_00` | `NPWR04749_00` | `NPWR04749_00` |
+| **`PS3_SYSTEM_VER`** | `04.0100` | `04.5300` | `04.4600` | `04.5000` |
+| **SELF key revision** | `0x0019` | `0x001C` | `0x001C` | `0x001C` (`comp=1`, uncompressed) |
+| **ELF size** | 30,257,528 B (28.86 MiB) | 30,608,792 B (29.19 MiB) | 31,446,192 B (29.99 MiB) | 31,513,264 B (30.05 MiB) |
+| **`.text` size** | ~25.9 MiB | 26.18 MiB (`0x18F82EC`) | ~27.6 MiB | 27.69 MiB (`0x1A67E14`) |
+| **Entry OPD -> code / TOC** | `0x1BB3428` -> `0x10230` / `0x1CB8930` | `0x1C06108` -> `0x10230` / `0x1D0E298` | `0x1D17120` -> `0x10240` / `0x1D9CA50` | `0x1D273F0` -> `0x10240` / `0x1DACEC0` |
+| **`PT_LOAD[0]` (R-X)** | `0x10000`, `0x1A9ACE8` | `0x10000`, `0x1AE7FE8` | `0x10000`, `0x1C480E8` | `0x10000`, `0x1C550E8` |
+| **`PT_LOAD[1]` (RW-)** | `0x1AB0000`, file `0x2341C0` / mem `0x6517D8` | `0x1B00000`, file `0x239DC0` / mem `0x65F9E0` | `0x1C60000`, file `0x1A5B10` / mem `0x5CC828` | `0x1C70000`, file `0x1A6110` / mem `0x5CCDA8` |
+| **OPD descriptors** | 129,699 | 131,124 | 64,296 | 64,348 |
+| **Unique OPD functions** | 46,603 | 47,093 | 48,169 | 48,211 |
+| **Heuristic frames / `bl` sites** | ~55,999 / 267,681 | ~56,631 / 271,675 | ~61,762 / 292,821 | ~61,847 / 293,431 |
+| **Custom `.sprx` modules** | None | None | None | None |
+| **PS3 SDK / Compiler** | GCC 4.1.1 (SDK 3.70) | GCC 4.1.1 (SDK 3.70) | GCC 4.1.1 (SDK 4.20) | GCC 4.1.1 (SDK 4.20) |
+
+### Reference SHA-256 Hashes (Inspected Local Dumps)
+
+> Note: The inspected RPCS3 installation has `FsUnboundMapper` loose-load assets
+> applied (`modlist.txt`), and the `BLUS31194` `01.02` `EBOOT.BIN` is stored as
+> an uncompressed SELF. Verify against clean retail dumps before pinning final
+> release hashes.
+
+- `BLUS30516` Disc `01.00` SELF: `7860b4937847e067594673eeccdf9ef91d245060e69bf906f8b878c617f8520b`
+- `BLUS30516` Disc `01.00` ELF: `16e853dd189f44ba36f6a13a9ce2ad6ad11314305570950e98e7e52d2879bb7d`
+- `BLUS30516` Update `01.03` SELF: `ed6aa18af59d601483adb19c372b969102724cc6c54e8b25832fc3094c5e7cd4`
+- `BLUS30516` Update `01.03` ELF: `6adc2112efb2fde0bdf630802388cd24bd0c3465e994bfb54d37481b9fa3d801`
+- `BLUS31194` Disc `01.00` SELF: `d832c502b4938e2396b676319b35c997721a8a73c27c354f03974fd5b5e7a884`
+- `BLUS31194` Disc `01.00` ELF: `58242fdddb81afdc4ef5ad29cd29efbb4b2886a4dabeba4c456ce02ad3c57b3d`
+- `BLUS31194` Update `01.02` SELF: `9727c54305741a21b9cd661a26e0bf0d024e9e9c94c46a7f8d3ace44843123ce`
+- `BLUS31194` Update `01.02` ELF: `3fe28771dd4b72a35bc88e86057fdff69223039f791796cd7acfb8817581e24a`
+
+---
+
+## Engine, Middleware & Assets
+
+Both games share the same FromSoftware **Dantelion2** stack:
+
+- **Core engine:** `Dantelion2)PPURuntimeService`, `Dantelion2)SPURuntimeService`,
+  `Flver2ModelData`, `DLGcmRingCommandBuffer_Ps3Gcm`, `SmallJob*`,
+  `AcvServerInterface`.
+  - **Reverse-engineering bonus:** ACVD `01.02` retains **639 source file path
+    strings** under `F:\Build\ACV2_root\ACV\...` in `.rodata` (e.g.,
+    `FrameWork\Common\File\FileMan.cpp`,
+    `FrameWork\Common\Model\Flver\Flver2ModelData.cpp`,
+    `FrameWork\Common\SmallJob\*.cpp`, `Source\Network\AcvServerInterface.h`),
+    making it a valuable map for both binaries.
+- **Audio:** FMOD Ex (`.fev` / `.fsb` banks + 21 FMOD SPURS SPU plugins).
+- **Video:** Sony `cellSail` + `cellPamf` playing `.pam` streams (20 in ACV, 25
+  in ACVD).
+- **Compression:** Sony Edge Zlib `1.2.3.0-PS3-SPU-EDGE` for `.dcx` archives.
+- **Scripting:** Lua `5.0.2` (`.lc` compiled bytecode).
+- **Crypto / Network:** Statically linked `OpenSSL 0.9.8o` + PSN (`sceNp`,
+  `sceNp2`, `sys_net`, `cellNetCtl`, `cellVoice`, `cellMic`, `cellSysutilAvc2`).
+  ACVD adds `cellHttp`/`cellHttpUtil`/`cellSsl` for fetching online regulation
+  packs (`http://acvd-ps3ww-cdn.fromsoftware.jp/regulation/contents_101.bin`).
+- **Asset formats:** Shared Dantelion2 container/data formats (`.dcx`, `.bnd`,
+  `.bhd`/`.bdt`, `.flver`, `.tpf`, `.msb`, `.tae`, `.ffx`, `.fmg`, `.emtm`,
+  `.mtd`, `boot_shader.bnd`, `debug_shader.bnd`, `filter_shader.bnd`,
+  `flver_shader.bnd`, `static_shader.bnd`). ACVD adds `ffx_shader.bnd`,
+  `.param`, `.hnav`/`.htr`, and the `BLUS31194_DLC` add-on directory.
+
+---
+
+## LV2 Syscalls
+
+- **ACV `01.03`:** 65 unique syscalls (326 direct sites, 4 indirect)
+- **ACVD `01.02`:** 64 unique syscalls (328 direct sites, 4 indirect)
+- **Overlap:** 64 / 65 identical; ACV adds only syscall `123`
+  (`SYS_RWLOCK_TRYRLOCK`).
+- **`ps3recomp` coverage:** **65 / 65 (100%)** already implemented in
+  `engine/runtime/syscalls/lv2_register.c` and `ppu_loader.cpp` (including `872`
+  `sys_ss_get_open_psid` and `988` `sys_tty_write`).
+
+---
+
+## Firmware PRX Imports & `ps3recomp` HLE Coverage
+
+| Metric | ACV `01.03` | ACVD `01.02` | Shared |
+| --- | --- | --- | --- |
+| Imported libraries | 28 | 31 | 28 / 28 ACV libs |
+| Total imported functions | 476 | 496 | **469 (98.5% of ACV)** |
+| Registered in `ps3recomp` HLE | 347 (72.9%) | 361 (72.8%) | — |
+| Missing from `ps3recomp` HLE | 129 | 135 | **124 identical** |
+
+### Library Delta
+
+- **ACVD-only libraries (3):** `cellHttp` (20), `cellHttpUtil` (2), `cellSsl` (3).
+- **ACVD-only extras in shared libs (2):** `cellMsgDialogOpenErrorCode`
+  (`cellSysutil`), `sys_net_abort_socket` (`sys_net`).
+- **ACV-only imports (7):** `cellMicInit`, `cellMicEnd`, and 5 `sys_net` NIDs
+  (including `sys_net_show_ifconfig`).
+
+### Missing HLE NID Priority Breakdown
+
+1. **Boot / Runtime Priority (shared — fix once in `port/common/venide_hle.cpp` or upstream `ps3recomp`):**
+   - `sysPrxForUser` (19): `sys_initialize_tls`, `sys_ppu_thread_get_id`,
+     `sys_ppu_thread_exit`, `sys_spinlock_*`, `sys_mmapper_*`,
+     `sys_prx_load_module*`, `sys_spu_image_close`, `_sys_process_atexitspawn`,
+     `sys_process_is_stack` (several already exist in `ps3recomp` runtime and
+     only need NID registration/wrappers).
+   - `cellSpursJq` (10) + `cellSpurs` (3): `_cellSpursCreateJobQueue`,
+     `cellSpursShutdownJobQueue`, `cellSpursJoinJobQueue`,
+     `cellSpursJobQueuePort2Sync`, `cellSpursJobQueueAttributeSetSubmitWithEntryLock`,
+     `cellSpursLFQueueDetachLv2EventQueue`, `_cellSpursLFQueuePushBody`,
+     `cellSpursTaskAttributeSetExitCodeContainer`.
+   - `cellSail` (25) + `cellPamf` (2): `.pam` video/audio playback adapters and
+     future objects (`cellSailGraphicsAdapter*`, `cellSailSoundAdapter*`,
+     `cellSailFuture*`, `cellSailPlayer*`).
+   - `cellGcmSys` (1): `_cellGcmFunc15` (`0x3a33c1fd`).
+   - `sys_fs` (3): `cellFsRmdir`, `cellFsSdataOpenByFd`, `cellFsFsync`.
+   - `cellSysutil` (2–3): `cellSaveDataFixedDelete`, `0x7f21c918`, and
+     `cellMsgDialogOpenErrorCode` (ACVD).
+   - `cellSysutilAvconfExt` (4), `sys_io` (1: `cellKbRead`), `cellUserInfo` (1).
+2. **Online / Optional (stubbable for offline bring-up):**
+   - `sceNp` (16), `sceNp2` (6), `sceNpCommerce2` (1), `sys_net` (12 shared + 5
+     ACV / 1 ACVD), `cellHttp` (8 ACVD) + `cellHttpUtil` (1 ACVD),
+     `cellVoice` (4), `cellMic` (2), `cellSysutilAvc2` (1),
+     `cellJpgEnc` (6), `cellPngEnc` (6).
+
+---
+
+## Embedded SPU Images
+
+Both games embed **24 SPU ELFs** (~374 KiB total each) and **no Havok/physics
+SPU jobs**:
+
+| Subsystem | Count | ACV `01.03` | ACVD `01.02` | Parity |
+| --- | --- | --- | --- | --- |
+| **Dantelion2 GCM Ring Dispatcher** (`DLGfxCommandDispatcher_Ps3Spu`) | 1 | 79,716 B (`0x01A20380`) | 80,100 B (`0x01B87900`) | Same role; SDK 3.70 vs 4.20 |
+| **Sony Edge Zlib 1.2.3.0 Inflate** | 1 | 45,792 B (`0x01A06C00`) | 42,964 B (`0x01B9D200`) | Same role; SDK 3.70 vs 4.20 |
+| **`SpursTaskDmaCopy_PS3_MASTER`** | 1 | 4,436 B (`0x01A33B80`) | 4,436 B (`0x01B9B200`) | **Byte-for-byte identical** |
+| **FMOD Ex SPURS** (mixer, ADPCM/RAW codecs, 18–19 DSP plugins) | 21 | SDK 3.70 (`PS3_SPURS_Master`, incl. NeuralTHX) | SDK 4.20 (`fmod_*_pic`) | Same DSP/codec architecture; rebuilt as PIC |
+
+`ps3recomp`'s `build_spu_workloads.py` registers SPU ELFs by FNV-1a-64 content
+fingerprint, so each game target compiles and registers its own 24 SPU ELFs
+cleanly without cross-title interference.
+
+---
+
+## ACV (`BLUS30516` `01.03`) Boot Bring-Up Fixes
+
+All four bring-up blockers live in the shared Dantelion2 layer
+([port/common/venide_hle.cpp](../port/common/venide_hle.cpp) and
+[port/common/venide_runner.cpp](../port/common/venide_runner.cpp)) and apply to
+Verdict Day as well:
+
+1. **`_cellGcmInitBody` 4 KiB Init FIFO Offset (`0x15BAE46B`)**: Real PS3
+   `libgcm_sys` reserves `ioAddr + 0x0000..0x0FFF` for the hardware init buffer
+   and places `begin`/`current` at `ioAddr + 0x1000`. Dantelion2 pads `+0x7000`
+   from `begin` expecting to reach IO offset `0x8000` for
+   `DLGfxCommandDispatcher_Ps3Spu`. Placing `JUMP 0x1000` at `ioAddr + 0` and
+   shifting `begin`/`current`/`end`/`put`/`get` by `+0x1000` aligns the SPU's
+   `put` writes with the RSX FIFO walker so sync fences (`label 0xFF`) complete.
+2. **SPU Ring Buffer vs Host Auto-Recycler (`GCM_FIFO_SEGMENT=0x8000`)**: Once
+   `DLGfxCommandDispatcher_Ps3Spu` takes over the 1 MiB FIFO (`0x19008000..`),
+   `cellGcmSys`'s PPU auto-recycler was resetting `put`/`get` to `0x8000` mid-stream.
+   Defaulting `PS3RECOMP_GCM_SPU_PUT_KICK=1` and `GCM_FIFO_SEGMENT=0x8000` keeps
+   the auto-recycler off the SPU-owned ring and yields zero FIFO resyncs at a
+   steady 30 FPS.
+3. **Disc Patch Detection (`cellGameBootCheck`/`PatchCheck`/`DataCheck`/`ContentPermit`)**:
+   ACV `01.03` requires `CELL_GAME_ATTRIBUTE_PATCH` (`0x1`) from `cellGameBootCheck`
+   and `/dev_hdd0/game/BLUS30516/USRDIR` from `cellGamePatchCheck` ->
+   `cellGameContentPermit` so Dantelion2 mounts `bind/patch.bnd` (v`0x101`
+   `keyguide.bin`/`skeyguide.bin`, updated menus/params). Without it, `01.03`
+   reads disc `01.00` `skeyguide.bin` (v`0x100`) and corrupts menu state. Our
+   override also avoids creating directories inside read-only `PS3_VFS_ROOT` /
+   `PS3_HDD0_ROOT`.
+4. **`cellSaveDataListLoad2` `OK_LAST` Handling (`0x1DFBFDD6`)**: When no save
+   files exist (`dirNum == 0`), ACV's `funcList` returns
+   `CELL_SAVEDATA_CBRESULT_OK_LAST` (`1`). Translating `CELL_SAVEDATA_ERROR_NODATA`
+   (`0x8002B40B`) to `CELL_OK` (`0`) unblocks the save-load state machine so
+   trophy registration, `BootDataLoad`, and `BNGLOGO`/`FROMLOGO` run.
+5. **Edge Zlib SPU `CellSpursLFQueue` (`0x011EE38B` & `0x8A85674D`)**: Decoded
+   directly from lifted SPU `image=1` (`spu_0000_at_01A06C00`): `m_pop2` at
+   `+0x00`, `m_pop` at `+0x06`, `m_push` at `+0x08`, `m_size` at `+0x10`,
+   `m_depth` at `+0x14`, `m_buffer` at `+0x18`, `m_direction` at `+0x24`, and
+   the 15-slot waiter ring at `+0x30` (`(head<<10)|(head2<<5)|tail` mod 30).
+   Implementing `_cellSpursLFQueueInitialize` and `_cellSpursLFQueuePushBody`
+   enables all 4 SPU DCX decompression workers (~0–1 ms per asset).

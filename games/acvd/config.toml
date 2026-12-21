@@ -1,0 +1,62 @@
+# Venide -- Armored Core: Verdict Day (BLUS31194) reference configuration
+
+[input]
+elf_path = "extracted/EBOOT.elf"
+
+[output]
+output_dir = "recompiled/"
+generate_func_table = true
+
+[modules]
+cellAudio            = "hle"
+cellGame             = "hle"
+cellGcmSys           = "hle"
+cellHttp             = "hle"
+cellHttpUtil         = "hle"
+cellJpgEnc           = "hle"
+cellMic              = "hle"
+cellNetCtl           = "hle"
+cellPamf             = "hle"
+cellPngDec           = "hle"
+cellPngEnc           = "hle"
+cellRtc              = "hle"
+cellSail             = "hle"
+cellSpurs            = "hle"
+cellSpursJq          = "hle"
+cellSsl              = "hle"
+cellSync             = "hle"
+cellSysmodule        = "hle"
+cellSysutil          = "hle"
+cellSysutilAvc2      = "hle"
+cellSysutilAvconfExt = "hle"
+cellUserInfo         = "hle"
+cellVoice            = "hle"
+sceNp                = "hle"
+sceNp2               = "hle"
+sceNpCommerce2       = "hle"
+sceNpTrophy          = "hle"
+sysPrxForUser        = "hle"
+sys_fs               = "hle"
+sys_io               = "hle"
+sys_net              = "hle"
+
+[memory]
+main_ram_mb = 256
+vram_mb = 256
+thread_stack_kb = 1024
+
+[threading]
+max_ppu_threads = 64
+max_spu_threads = 6
+use_host_threads = true
+
+[graphics]
+backend = "auto"
+width = 1280
+height = 720
+vsync = "on"
+
+[audio]
+backend = "auto"
+sample_rate = 48000
+buffer_size = 512

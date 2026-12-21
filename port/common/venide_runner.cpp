@@ -1,0 +1,385 @@
+/*
+ * Venide shared PS3 game runner.
+ *
+ * Compiled once per game target (venide-acv, venide-acvd) against that title's
+ * generated ppu_recomp.h, and parameterized by venide_game_info().
+ * Derived from engine/templates/project/main.cpp so upstream ps3recomp
+ * updates stay easy to track.
+ */
+#include "ppu_recomp.h"
+#include "win32_compat.h"
+
+#include "port_extension.h"
+#include "venide_game_info.h"
+#include "venide_hle.h"
+
+#include <atomic>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef _WIN32
+#include "guest_arena.h"
+#endif
+
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <pthread.h>
+#endif
+
+#ifdef _WIN32
+#include <timeapi.h>
+#endif
+
+/* ---------------------------------------------------------------------------
+ * ps3recomp PPU scaffold symbols
+ * -----------------------------------------------------------------------*/
+extern "C" {
+uint32_t ppu_load_elf(const char* path);
+void     ppu_recomp_register(void);
+void     ppu_hle_init(void);
+void     ppu_sysprx_register(void);
+void     ppu_fs_register(void);
+void     lv2_init_syscalls(void);
+void     cellGame_init_from_paramsfo(const char* sfo_path);
+int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
+
+extern const char* ppu_vfs_root;
+void     ps3_host_quit(const char* why);
+
+extern uint32_t g_ppu_main_stack_addr;
+extern uint32_t g_ppu_main_stack_size;
+
+extern int     g_sys_process_exit_called;
+extern int32_t g_sys_process_exit_code;
+
+uint8_t* vm_base = nullptr;
+extern uint32_t ppu_vm_size;
+
+typedef void (*ps3_guest_caller_fn)(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern ps3_guest_caller_fn g_ps3_guest_caller;
+uint64_t ppu_guest_call(uint32_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                        uint64_t, uint64_t, uint64_t, uint64_t);
+
+void     cellGcmTickVBlank(void);
+void     cellGcmTickFlip(void);
+int      cellGcm_take_flip_pending(void);
+void     cellGcm_rsx_process_fifo(void);
+void     cellGcm_fifo_kick_wait(unsigned ms);
+unsigned cellGcm_flip_request_count(void);
+}
+
+/* ---------------------------------------------------------------------------
+ * RSX present backend selection
+ * -----------------------------------------------------------------------*/
+#if defined(_WIN32)
+extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_d3d12_backend_present(void);
+extern "C" int  rsx_d3d12_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_d3d12_backend_init
+#  define rsx_backend_present rsx_d3d12_backend_present
+#  define rsx_backend_pump    rsx_d3d12_backend_pump_messages
+#  define RSX_BACKEND_NAME    "D3D12"
+#elif defined(__APPLE__)
+extern "C" int  rsx_metal_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_metal_backend_present(void);
+extern "C" int  rsx_metal_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_metal_backend_init
+#  define rsx_backend_present rsx_metal_backend_present
+#  define rsx_backend_pump    rsx_metal_backend_pump_messages
+#  define RSX_BACKEND_NAME    "Metal"
+#elif defined(PS3RECOMP_RSX_VULKAN)
+extern "C" int  rsx_vulkan_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_vulkan_backend_present(void);
+extern "C" int  rsx_vulkan_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_vulkan_backend_init
+#  define rsx_backend_present rsx_vulkan_backend_present
+#  define rsx_backend_pump    rsx_vulkan_backend_pump_messages
+#  define RSX_BACKEND_NAME    "Vulkan"
+#else
+extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_null_backend_present(void);
+extern "C" int  rsx_null_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_null_backend_init
+#  define rsx_backend_present rsx_null_backend_present
+#  define rsx_backend_pump    rsx_null_backend_pump_messages
+#  define RSX_BACKEND_NAME    "null (headless software)"
+#endif
+
+#define VM_SIZE       0x100010000ull
+#define STACK_TOP     0x0FF00000u
+#define STACK_SIZE    0x00100000u
+#define WINDOW_WIDTH  1280
+#define WINDOW_HEIGHT 720
+
+/* ---------------------------------------------------------------------------
+ * Frame clock
+ * -----------------------------------------------------------------------*/
+static volatile LONG g_frames_presented = 0;
+
+extern "C" unsigned ppu_boot_frames_presented(void)
+{
+    return (unsigned)g_frames_presented;
+}
+
+static void present_guest_frame(void)
+{
+    rsx_backend_present();
+    InterlockedIncrement(&g_frames_presented);
+}
+
+static DWORD WINAPI frame_clock(LPVOID)
+{
+    const VenideGameInfo* game = venide_game_info();
+    const char* title = getenv("PS3_TITLE");
+    if (!title || !*title) title = (game && game->title) ? game->title : "Venide";
+
+    int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
+    fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
+            rsx_ok ? "OK -- window open" : "FAILED");
+
+    unsigned  last_flip = 0;
+    ULONGLONG next_tick = GetTickCount64();
+
+    for (;;) {
+        cellGcm_fifo_kick_wait(4);
+        ULONGLONG now = GetTickCount64();
+
+        int fired = 0;
+        while ((long long)(now - next_tick) >= 0 && fired < 240) {
+            cellGcmTickVBlank();
+            cellGcmTickFlip();
+            if (rsx_ok && cellGcm_take_flip_pending()) {
+                present_guest_frame();
+                last_flip = cellGcm_flip_request_count();
+            }
+            if (rsx_ok) cellGcm_rsx_process_fifo();
+            next_tick += 16;
+            fired++;
+        }
+        if (fired >= 240) next_tick = now;
+        if (auto poll = port_extension()->frame_poll) poll();
+
+        if (rsx_ok) {
+            if (cellGcm_take_flip_pending()) {
+                present_guest_frame();
+                last_flip = cellGcm_flip_request_count();
+            }
+            cellGcm_rsx_process_fifo();
+
+            if (rsx_backend_pump() != 0) {
+                rsx_ok = 0;
+                ps3_host_quit("window closed");
+                continue;
+            }
+            unsigned fc = cellGcm_flip_request_count();
+            if (fc != last_flip) {
+                present_guest_frame();
+                last_flip = fc;
+            } else if (fc == 0) {
+                rsx_backend_present();
+            }
+        }
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * VFS root
+ * -----------------------------------------------------------------------*/
+static char s_vfs_root[1024];
+
+static void derive_vfs_root(const char* eboot)
+{
+    const char* env = getenv("PS3_VFS_ROOT");
+    if (env && *env) { ppu_vfs_root = env; return; }
+
+    strncpy(s_vfs_root, eboot, sizeof s_vfs_root - 1);
+    for (char* p = s_vfs_root; *p; p++) if (*p == '\\') *p = '/';
+    for (int i = 0; i < 3; i++) { char* s = strrchr(s_vfs_root, '/'); if (s) *s = 0; }
+    if (!s_vfs_root[0]) strcpy(s_vfs_root, ".");
+    ppu_vfs_root = s_vfs_root;
+}
+
+/* ---------------------------------------------------------------------------
+ * Guest VM allocation
+ * -----------------------------------------------------------------------*/
+#ifdef _WIN32
+static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        ULONG_PTR fault = ep->ExceptionRecord->ExceptionInformation[1];
+        uintptr_t base  = (uintptr_t)vm_base;
+        if (vm_base && fault >= base && fault < base + VM_SIZE) {
+            void* page = (void*)(fault & ~(uintptr_t)0xFFFF);
+            if (VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE))
+                return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+static bool alloc_guest_vm(void)
+{
+#ifdef _WIN32
+    AddVectoredExceptionHandler(1, vm_commit_veh);
+    vm_base = (uint8_t*)VirtualAlloc(NULL, VM_SIZE, MEM_RESERVE, PAGE_READWRITE);
+    ppu_vm_size = 0;
+#else
+    vm_base = guest_arena_map(VM_SIZE);
+    ppu_vm_size = 0;
+    if (vm_base && ((uintptr_t)vm_base & 0xFFFFFFFFu)) {
+        fprintf(stderr, "guest arena at %p is not 4 GB aligned\n", (void*)vm_base);
+        guest_arena_unmap(vm_base, VM_SIZE);
+        vm_base = nullptr;
+    }
+#endif
+    return vm_base != nullptr;
+}
+
+static void harness_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1,
+                                 uint64_t a2, uint64_t a3, uint64_t a4,
+                                 uint64_t a5, uint64_t a6, uint64_t a7)
+{
+    ppu_guest_call(opd, a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
+#if defined(__APPLE__)
+struct guest_run { uint32_t entry, stack_top; int rc; volatile int done; };
+
+static void* guest_thread(void* arg)
+{
+    guest_run* g = (guest_run*)arg;
+    g->rc = ppu_run(g->entry, g->stack_top);
+    __atomic_store_n(&g->done, 1, __ATOMIC_RELEASE);
+    CFRunLoopStop(CFRunLoopGetMain());
+    return nullptr;
+}
+
+static int run_guest(uint32_t entry, uint32_t stack_top)
+{
+    static guest_run g;
+    g.entry = entry; g.stack_top = stack_top; g.rc = 0; g.done = 0;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 256u * 1024u * 1024u);
+    pthread_t th;
+    int err = pthread_create(&th, &attr, guest_thread, &g);
+    pthread_attr_destroy(&attr);
+    if (err != 0) {
+        fprintf(stderr, "[boot] could not start the guest thread (%d)\n", err);
+        return -1;
+    }
+    while (!__atomic_load_n(&g.done, __ATOMIC_ACQUIRE))
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    pthread_join(th, nullptr);
+    return g.rc;
+}
+#else
+static int run_guest(uint32_t entry, uint32_t stack_top) { return ppu_run(entry, stack_top); }
+#endif
+
+static void port_extension_stop_once(void)
+{
+    static std::atomic<bool> stopped{false};
+    if (stopped.exchange(true)) return;
+    if (auto stop = port_extension()->stop) stop();
+}
+
+static void venide_set_default_env(const char* name, const char* value)
+{
+#ifdef _WIN32
+    if (!getenv(name)) _putenv_s(name, value);
+#else
+    setenv(name, value, 0);
+#endif
+}
+
+int main(int argc, char** argv)
+{
+    const VenideGameInfo* game = venide_game_info();
+
+    if (argc < 2) {
+        printf("usage: %s <decrypted EBOOT.elf>\n", argv[0]);
+        printf("  title: %s (%s)\n", game->title, game->title_id);
+        return 2;
+    }
+
+    /* Dantelion2 defaults (all overridable via environment):
+     * - SPU DMA over GCM put wakes the RSX FIFO walker immediately
+     * - 32 KiB segmented ring keeps cellGcmSys's auto-recycler off the SPU ring
+     * - Guest RSX shader translation + visible Vulkan window by default */
+    venide_set_default_env("PS3RECOMP_GCM_SPU_PUT_KICK",  "1");
+    venide_set_default_env("GCM_FIFO_SEGMENT",            "0x8000");
+    venide_set_default_env("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
+    venide_set_default_env("PS3RECOMP_VK_WINDOW",         "1");
+
+#ifdef _WIN32
+#pragma comment(lib, "winmm.lib")
+    timeBeginPeriod(1);
+    setvbuf(stdout, NULL, _IONBF, 0);
+#endif
+
+    printf("=== Venide: %s (%s) ===\n", game->title, game->title_id);
+
+    if (auto prepare = port_extension()->prepare) prepare(argv[1]);
+
+    if (!alloc_guest_vm()) {
+        fprintf(stderr, "ERROR: could not allocate the guest address space\n");
+        return 1;
+    }
+
+    uint32_t entry = ppu_load_elf(argv[1]);
+    if (!entry) {
+        fprintf(stderr, "ERROR: could not load %s\n", argv[1]);
+        return 1;
+    }
+
+    derive_vfs_root(argv[1]);
+    printf("[boot] VFS root: %s\n", ppu_vfs_root);
+
+    {
+        char sfo[1280];
+        snprintf(sfo, sizeof sfo, "%s/PS3_GAME/PARAM.SFO", ppu_vfs_root);
+        FILE* sf = fopen(sfo, "rb");
+        if (!sf) {
+            snprintf(sfo, sizeof sfo, "%s/PARAM.SFO", ppu_vfs_root);
+            sf = fopen(sfo, "rb");
+        }
+        if (sf) {
+            fclose(sf);
+            cellGame_init_from_paramsfo(sfo);
+            printf("[boot] PARAM.SFO: %s\n", sfo);
+        }
+    }
+
+    ppu_recomp_register();
+    if (game->load_prx_modules) game->load_prx_modules();
+    /* Register Venide shared + per-title ctx overrides BEFORE ppu_sysprx_register
+     * because ps3recomp's ctx dispatch table is first-match-wins. */
+    venide_hle_register_common();
+    if (game->register_hooks) game->register_hooks();
+    ppu_hle_init();
+    ppu_sysprx_register();
+    ppu_fs_register();
+    lv2_init_syscalls();
+
+    g_ps3_guest_caller = harness_guest_caller;
+    if (auto start = port_extension()->start) start(argv[1]);
+    if (port_extension()->stop) std::atexit(port_extension_stop_once);
+    CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);
+
+    printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
+           entry, STACK_TOP);
+
+    g_ppu_main_stack_addr = STACK_TOP - STACK_SIZE;
+    g_ppu_main_stack_size = STACK_SIZE;
+
+    int rc = run_guest(entry, STACK_TOP);
+    printf("\n[boot] ppu_run returned %d (entry function unwound)\n", rc);
+
+    return g_sys_process_exit_called ? (int)g_sys_process_exit_code : 0;
+}

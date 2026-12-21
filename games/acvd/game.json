@@ -1,0 +1,42 @@
+{
+  "id": "acvd",
+  "name": "Armored Core: Verdict Day (BLUS31194)",
+  "title": "Armored Core: Verdict Day",
+  "title_id": "BLUS31194",
+  "np_comm_id": "NPWR04749_00",
+  "version": "0.1.0-dev",
+  "target_build": "update_102",
+  "builds": {
+    "disc_100": {
+      "app_ver": "01.00",
+      "ps3_system_ver": "04.4600",
+      "source_eboot": "~/.config/rpcs3/games/Armored Core Verdict Day [BLUS31194]/PS3_GAME/USRDIR/EBOOT.BIN",
+      "vfs_root": "~/.config/rpcs3/games/Armored Core Verdict Day [BLUS31194]",
+      "self_sha256": "d832c502b4938e2396b676319b35c997721a8a73c27c354f03974fd5b5e7a884",
+      "elf_sha256": "58242fdddb81afdc4ef5ad29cd29efbb4b2886a4dabeba4c456ce02ad3c57b3d",
+      "code_end": "0x01A6F468"
+    },
+    "update_102": {
+      "app_ver": "01.02",
+      "ps3_system_ver": "04.5000",
+      "source_eboot": "~/.config/rpcs3/dev_hdd0/game/BLUS31194/USRDIR/EBOOT.BIN",
+      "vfs_root": "~/.config/rpcs3/games/Armored Core Verdict Day [BLUS31194]",
+      "update_root": "~/.config/rpcs3/dev_hdd0/game/BLUS31194",
+      "dlc_root": "~/.config/rpcs3/dev_hdd0/game/BLUS31194_DLC",
+      "self_sha256": "9727c54305741a21b9cd661a26e0bf0d024e9e9c94c46a7f8d3ace44843123ce",
+      "elf_sha256": "3fe28771dd4b72a35bc88e86057fdff69223039f791796cd7acfb8817581e24a",
+      "code_end": "0x01A7BE88"
+    }
+  },
+  "release": {
+    "name": "Venide-PC",
+    "app_name": "Venide",
+    "github": "Zexyen/venide"
+  },
+  "layout": {
+    "stack_top": "0x0FF00000",
+    "stack_size": "0x00100000",
+    "entry_opd": "0x01D273F0",
+    "module_toc": "0x01DACEC0"
+  }
+}

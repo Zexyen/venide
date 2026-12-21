@@ -1,0 +1,71 @@
+# Never commit copyrighted material: PS3 disc dumps, decrypted ELFs, SELF/PRX
+# binaries, game assets, keys, or anything derived from them that contains the
+# game's code or assets.
+*.iso
+*.ISO
+*.pkg
+*.PKG
+*.rap
+*.RAP
+*.edat
+*.EDAT
+*.sdat
+*.SDAT
+*.self
+*.SELF
+*.sprx
+*.SPRX
+*.prx
+*.PRX
+*.elf
+*.ELF
+*.bin
+*.BIN
+*.pam
+*.PAM
+*.dcx
+*.DCX
+*.bnd
+*.BND
+*.bhd
+*.BHD
+*.bdt
+*.BDT
+*.fsb
+*.FSB
+*.fev
+*.FEV
+
+# Generated / extracted per-game artifacts (regenerated from the user's dump)
+games/*/extracted/
+games/*/analysis/
+games/*/recompiled/
+games/*/spu/
+games/*/disasm/
+games/*/save/
+games/save/
+
+# Build outputs & packaging
+build/
+build-*/
+out/
+dist/
+*.zip
+*.tar.gz
+*.AppImage
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Agent worktrees
+.claude/
