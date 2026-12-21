@@ -12,9 +12,9 @@ NTSC-U, `BLUS30516`) and *Armored Core: Verdict Day* (PS3, NTSC-U,
 
 ## Architecture
 
-Part of the **Nest Program** alongside [Phobos](https://github.com/Zexyen/Phobos),
-[Deimos](https://github.com/Zexyen/Deimos), and
-[Layered](https://github.com/Zexyen/Layered).
+Part of the [**Nest Program**](https://github.com/Zexyen/NEST) alongside
+[Phobos](https://github.com/Zexyen/Phobos), [Deimos](https://github.com/Zexyen/Deimos),
+and [Layered](https://github.com/Zexyen/Layered).
 
 Because *Armored Core V* and *Verdict Day* share FromSoftware's **Dantelion2**
 engine, 98.5% of their PS3 firmware imports, 64/65 LV2 syscalls, and the exact
@@ -107,3 +107,6 @@ python3 launcher/affogato.py
 The launcher uses Python's standard library only and listens on `127.0.0.1`
 with a per-run token. Pass `--no-window` to print the local URL without opening
 a Chromium app window, or `--release` when running beside prebuilt binaries.
+
+For a unified launcher across all *Armored Core* static recompilation projects,
+see [NEST](https://github.com/Zexyen/NEST).
