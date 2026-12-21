@@ -1648,7 +1648,7 @@ static void venide_jq_worker_loop(uint32_t worker_id)
          * park cleanly on the CV so idle workers do not contend with spu_0001
          * for SMT execution ports. */
         if ((++idle_spins & 31u) != 0u ||
-            std::chrono::steady_clock::now() - last_active < std::chrono::microseconds(350)) {
+            std::chrono::steady_clock::now() - last_active < std::chrono::microseconds(200)) {
             for (int p = 0; p < 64; p++) venide_cpu_pause();
             continue;
         }
