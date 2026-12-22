@@ -10,9 +10,10 @@ A shared native PC static recompilation project for *Armored Core V* (PS3,
 NTSC-U, `BLUS30516`) and *Armored Core: Verdict Day* (PS3, NTSC-U,
 `BLUS31194`), built on [sp00nznet/ps3recomp](https://github.com/sp00nznet/ps3recomp).
 
-> **No game material here.** This repository holds no game code, assets, disc
-> dumps, keys, or Sony SDK code. You need your own legally dumped copy of the
-> game(s), and everything extracted or lifted from them stays on your machine.
+> **Bring your own game.** This repository holds no game code, assets, disc
+> dumps, keys, or Sony SDK code. Release downloads hold the game's program
+> translated to native code, and no assets or PS3 firmware. Either way you need
+> your own legally dumped copy of the game(s).
 
 ## Architecture
 
@@ -43,11 +44,14 @@ port/
   launcher/           Unified `venide` launcher dispatching acv / acvd
   acv/                Armored Core V (BLUS30516) hooks & overrides
   acvd/               Armored Core: Verdict Day (BLUS31194) hooks, DLC & overrides
+  release/            README.txt packaged with releases
 games/
   acv/                game.json & config.toml for Armored Core V
   acvd/               game.json & config.toml for Armored Core: Verdict Day
 scripts/
   build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
+  release.py          Linux release: container build -> AppImage (needs Docker)
+packaging/linux/      The release build container
 docs/
   FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
   brand/              Nest Program VENIDE icon set and mission patch
@@ -58,7 +62,21 @@ Decrypted ELFs (`games/*/extracted/`), analysis outputs (`games/*/analysis/`),
 lifted C++ (`games/*/recompiled/`), lifted SPU images (`games/*/spu/`), and
 build trees (`build/`) are gitignored and never committed.
 
-## Requirements
+## Playing a release
+
+Linux (x86-64) with *Armored Core V* only, so far. You need a processor with
+AVX2, Vulkan 1.1, and [RPCS3](https://rpcs3.net) with the PS3 firmware, your
+dump of `BLUS30516` (as a folder) and its 01.03 update installed.
+
+```sh
+chmod +x Venide-PC-*.AppImage && ./Venide-PC-*.AppImage
+```
+
+The Affogato Launcher opens, finds the game where RPCS3 has it, and has RPCS3
+decrypt `EBOOT.BIN` the first time you play. More in
+[port/release/README.txt](port/release/README.txt).
+
+## Requirements to build
 
 - Linux x86-64, Windows 10/11 x64, or macOS arm64
 - Python 3.10+
@@ -86,11 +104,12 @@ python3 scripts/build_venide.py decrypt --game acvd
 # 2. Run ps3recomp analysis (OPD functions, imports, embedded SPU ELFs)
 python3 scripts/build_venide.py analyze --game acvd
 
-# 3. Lift PPU functions (and optional SPU images with --spu)
-python3 scripts/build_venide.py lift --game acvd
+# 3. Lift PPU functions and SPU images
+python3 scripts/build_venide.py lift --game acvd --spu
 
 # 4. Configure and build (auto-detects lifted games, plus `venide` launcher)
-python3 scripts/build_venide.py build --game acvd
+#    (--vulkan: the renderer on Linux; leave it out on Windows and macOS)
+python3 scripts/build_venide.py build --game acvd --vulkan
 
 # 5. Launch via the unified launcher
 ./build/venide acvd

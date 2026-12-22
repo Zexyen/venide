@@ -409,6 +409,69 @@ class ServerAndPipeline(unittest.TestCase):
                 rel.start_build({"from": "start"})
             self.assertEqual(caught.exception.status, 409)
 
+    def test_release_finds_rpcs3_and_decrypts_on_first_play(self):
+        with tempfile.TemporaryDirectory() as root:
+            home, elf = os.path.join(root, "home"), make_fake_ppc64_elf(b"v103")
+            config = os.path.join(home, ".config", "rpcs3")
+            disc = os.path.join(root, "disc: ACV")   # a colon, as in a games.yml value
+            usrdir = os.path.join(root, "hdd", "game", "BLUS30516", "USRDIR")
+            for folder in (config, os.path.join(disc, "PS3_GAME", "USRDIR"), usrdir):
+                os.makedirs(folder)
+
+            def write(path, data):
+                with open(path, "wb") as h:
+                    h.write(data)
+
+            write(os.path.join(config, "vfs.yml"),
+                  b'$(EmulatorDir): ""\n/dev_hdd0/: %s/hdd/\n/dev_flash/: $(EmulatorDir)dev_flash/\n' % root.encode())
+            write(os.path.join(disc, "PS3_GAME", "USRDIR", "EBOOT.BIN"), make_fake_self(b"v100"))
+            write(os.path.join(disc, "PS3_GAME", "PARAM.SFO"), make_param_sfo({"TITLE_ID": "BLUS30516", "APP_VER": "01.00"}))
+
+            app, bin_dir = os.path.join(root, "app"), os.path.join(root, "bin")
+            os.makedirs(bin_dir)
+            recorded = os.path.join(root, "launch.json")
+            stub_exe(os.path.join(app, affogato.EXE_NAME), built_games=("acv",), record=recorded)
+            rel = affogato.Launcher(repo=app, data=os.path.join(root, "data"), release=True)
+            digest = lambda data: hashlib.sha256(data).hexdigest()
+            rel._game_entry("acv")["builds"] = {
+                "disc_100": {"app_ver": "01.00", "self_sha256": digest(make_fake_self(b"v100"))},
+                "update_103": {"app_ver": "01.03", "self_sha256": digest(make_fake_self(b"v103")), "elf_sha256": digest(elf)},
+            }
+            with mock.patch.dict(os.environ, {"HOME": home, "PATH": bin_dir}):
+                # The disc's own 01.00 executable isn't the one a release runs.
+                self.assertEqual(rel.set_game({"game": "acv", "path": disc})["dump"]["status"], "needs_update")
+                write(os.path.join(usrdir, "EBOOT.BIN"), make_fake_self(b"v103"))
+                self.assertEqual(rel.set_game({"game": "acv", "path": usrdir})["dump"]["status"], "needs_disc")
+                write(os.path.join(config, "games.yml"), b"BLUS30516: %s/\n" % disc.encode())
+                for path in (disc, usrdir):
+                    dump = rel.set_game({"game": "acv", "path": path})["dump"]
+                    self.assertEqual((dump["status"], dump["vfs_root"], dump["hdd0_root"]),
+                                     ("verified", disc, os.path.join(root, "hdd")))
+
+                with self.assertRaises(affogato.ApiError) as caught:
+                    rel.play({"game": "acv"})
+                self.assertIn("RPCS3 is needed", caught.exception.message)
+
+                def rpcs3(output):
+                    path = os.path.join(bin_dir, "rpcs3")
+                    write(path, b"#!%s\nimport sys\nopen(sys.argv[2][:-3] + 'elf', 'wb').write(%r)\n"
+                          % (sys.executable.encode(), output))
+                    os.chmod(path, 0o755)
+
+                rpcs3(b"not the game")
+                with self.assertRaises(affogato.ApiError):
+                    rel.play({"game": "acv"})
+                self.assertFalse(os.path.exists(rel._extracted_elf("acv")))
+                rpcs3(elf)
+                rel.play({"game": "acv"})
+                rel.game_proc.wait(timeout=5)
+            self.assertEqual(os.listdir(os.path.dirname(rel._extracted_elf("acv"))), ["EBOOT.elf"])
+            with open(recorded, encoding="utf-8") as h:
+                launch = json.load(h)
+            self.assertEqual(launch["argv"][launch["argv"].index("--eboot") + 1], rel._extracted_elf("acv"))
+            self.assertEqual(launch["argv"][launch["argv"].index("--vfs") + 1], disc)
+            self.assertEqual(launch["cwd"], rel.folder)
+
     def test_commands_drive_build_venide(self):
         dumps = {
             "acv": {"status": "verified", "eboot": "/acv/EBOOT.BIN", "variant": "update_103"},

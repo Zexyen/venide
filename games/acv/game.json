@@ -4,7 +4,7 @@
   "title": "Armored Core V",
   "title_id": "BLUS30516",
   "np_comm_id": "NPWR03050_00",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "target_build": "update_103",
   "builds": {
     "disc_100": {
