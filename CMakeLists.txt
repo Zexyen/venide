@@ -29,6 +29,11 @@ endif()
 
 message(STATUS "ps3recomp SDK: ${PS3RECOMP_DIR}")
 
+# Vulkan renders the games on Windows as on Linux; the engine's own default there is D3D12.
+if(WIN32)
+    option(PS3RECOMP_RSX_VULKAN "Build the Vulkan RSX backend" ON)
+endif()
+
 # Build the ps3recomp runtime once and link it into each enabled game target.
 add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk"
                  EXCLUDE_FROM_ALL)

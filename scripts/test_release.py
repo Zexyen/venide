@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release  # noqa: E402
@@ -30,6 +31,16 @@ class CheckProgram(unittest.TestCase):
                     release.check_program(exe, game)
             finally:
                 release.SYSTEM_LIBS = allowed
+
+            exe.write_bytes(b"MZ")
+            for dll, why in (("KERNEL32.dll", None), ("libc++.dll", r"libc\+\+.dll installed")):
+                imports = mock.Mock(stdout=f"\tDLL Name: {dll}\n\tDLL Name: api-ms-win-crt-math-l1-1-0.dll\n")
+                with mock.patch.object(release, "run", return_value=imports):
+                    if why:
+                        with self.assertRaisesRegex(SystemExit, why):
+                            release.check_program(exe, game)
+                    else:
+                        release.check_program(exe, game)
 
 
 if __name__ == "__main__":

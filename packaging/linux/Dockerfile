@@ -1,4 +1,4 @@
-# The Linux release build machine (scripts/release.py). Ubuntu 22.04 for the C
+# The release build machine (scripts/release.py), for Linux and, at the end, for Windows. Ubuntu 22.04 for the C
 # library: a program built here runs on glibc 2.35 and later (Debian 12,
 # SteamOS, Fedora 36). clang 23 as in development; glslang is static and SDL is
 # packed too, so the game needs neither installed. SDL is SDL 3 behind
@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         wget gnupg ca-certificates lsb-release software-properties-common \
     && wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh && bash /tmp/llvm.sh 23 \
     && apt-get install -y --no-install-recommends \
-        g++-12 libstdc++-12-dev cmake ninja-build ccache python3 python3-pip pkg-config binutils file desktop-file-utils \
+        g++-12 libstdc++-12-dev cmake ninja-build ccache python3 python3-pip pkg-config binutils file desktop-file-utils xz-utils unzip \
         libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
         libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev \
         libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libvulkan-dev \
@@ -50,3 +50,33 @@ RUN set -e; cd /tmp; \
     rm -rf /tmp/*
 # The libraries PyInstaller puts beside Python.
 RUN for p in libexpat1 libffi8 libmpdec3 zlib1g; do cp /usr/share/doc/$p/copyright "/opt/licences/$p (Affogato Launcher).txt"; done
+# The Windows release: llvm-mingw is the same clang 23 for Windows, with the C runtime
+# Windows 10 has (UCRT); its C++ library goes into the programs. The launcher is not
+# frozen (PyInstaller builds only for the system it runs on): it runs on python.org's
+# own embeddable Python, less the modules it does not use (OpenSSL, SQLite).
+# /opt/windows/deps: glslang again, and the Vulkan headers without the Linux ones beside them.
+RUN set -e; cd /tmp; \
+    wget -qO mingw.txz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz; \
+    wget -qO glslang.tgz https://github.com/KhronosGroup/glslang/archive/refs/tags/16.7.0.tar.gz; \
+    wget -qO python.zip https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip; \
+    echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  mingw.txz" | sha256sum -c -; \
+    echo "68b6beb0d4575fdac61b0530a46a427993543124f751fd08954048b4bf6ec04e  glslang.tgz" | sha256sum -c -; \
+    echo "7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50  python.zip" | sha256sum -c -; \
+    mkdir -p /opt/llvm-mingw /opt/windows/licences; tar xJf mingw.txz -C /opt/llvm-mingw --strip-components=1; \
+    tar xzf glslang.tgz; W=/opt/llvm-mingw/bin/x86_64-w64-mingw32; \
+    export CFLAGS=-ffile-prefix-map=/tmp/= CXXFLAGS=-ffile-prefix-map=/tmp/=; \
+    cmake -S glslang-16.7.0 -B b -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
+        -DCMAKE_C_COMPILER=$W-clang -DCMAKE_CXX_COMPILER=$W-clang++ -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/windows/deps -DCMAKE_INSTALL_LIBDIR=lib \
+        -DBUILD_SHARED_LIBS=OFF -DENABLE_OPT=OFF -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF; \
+    cmake --build b; cmake --install b; \
+    cp -r /usr/include/vulkan /usr/include/vk_video /opt/windows/deps/include/; \
+    cp glslang-16.7.0/LICENSE.txt /opt/windows/licences/glslang.txt; \
+    unzip -q python.zip -d /opt/windows/python; cd /opt/windows/python; \
+    rm libcrypto-3.dll libssl-3.dll _ssl.pyd _hashlib.pyd sqlite3.dll _sqlite3.pyd; \
+    cp LICENSE.txt "/opt/windows/licences/Python 3.15 (Affogato Launcher).txt"; \
+    cp /opt/llvm-mingw/LICENSE.TXT "/opt/windows/licences/LLVM runtime libraries.txt"; \
+    cp /opt/llvm-mingw/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt "/opt/windows/licences/MinGW-w64 runtime.txt"; \
+    cp /opt/llvm-mingw/x86_64-w64-mingw32/share/mingw32/COPYING.winpthreads.txt /opt/windows/licences/winpthreads.txt; \
+    rm -rf /tmp/*
+ENV PATH=$PATH:/opt/llvm-mingw/bin

@@ -541,14 +541,33 @@ def _yml_values(path: str) -> dict:
     return {key.strip("\"'"): value.strip("\"'") for key, value in pairs}
 
 
+def rpcs3_folders() -> list:
+    """Windows has no one place for RPCS3: the folders holding rpcs3.exe, PATH's first, then where people unpack it."""
+    roots = [os.environ.get(name) for name in ("USERPROFILE", "LOCALAPPDATA", "ProgramFiles")]
+    roots += getattr(os, "listdrives", list)()
+    roots += [os.path.join(root, sub) for root in roots if root
+              for sub in ("Desktop", "Downloads", "Documents", "Programs", "Emulators", "Emulation", "Games")]
+    found = [shutil.which("rpcs3")]
+    for root in filter(None, roots):
+        found += sorted(glob.glob(os.path.join(glob.escape(root), "*", "rpcs3.exe")))
+    return list(dict.fromkeys(os.path.dirname(os.path.abspath(path)) for path in found if path))
+
+
+def rpcs3_configs() -> list:
+    """Each RPCS3 there may be: (the folder of its games.yml and vfs.yml, its $(EmulatorDir))."""
+    if PLATFORM == "windows":
+        return [(os.path.join(folder, sub), folder + os.sep) for folder in rpcs3_folders() for sub in ("config", "")]
+    return [(config, config + "/") for config in map(os.path.expanduser, RPCS3_CONFIGS)]
+
+
 def rpcs3_paths(title_id: str) -> dict:
     """Where RPCS3 has a title: its disc folder, installed update, dev_hdd0 and dev_flash (None when absent)."""
     found = {"disc": None, "update_eboot": None, "hdd0": None, "dev_flash": None}
-    for config in map(os.path.expanduser, RPCS3_CONFIGS):
+    for config, emulator in rpcs3_configs():
         if not os.path.isdir(config):
             continue
         vfs = _yml_values(os.path.join(config, "vfs.yml"))
-        base = vfs.get("$(EmulatorDir)") or config + "/"
+        base = vfs.get("$(EmulatorDir)") or emulator
 
         def mount(name):
             path = vfs.get("/%s/" % name) or "$(EmulatorDir)%s/" % name
@@ -570,6 +589,8 @@ def rpcs3_command(folder: str):
     found = shutil.which("rpcs3")
     if found:
         return [found]
+    if PLATFORM == "windows":
+        return [os.path.join(place, "rpcs3.exe") for place in rpcs3_folders()][:1] or None
     if shutil.which("flatpak") and subprocess.run(
         ["flatpak", "info", "net.rpcs3.RPCS3"], capture_output=True, stdin=subprocess.DEVNULL
     ).returncode == 0:
@@ -585,9 +606,12 @@ def rpcs3_command(folder: str):
 
 # ------------------------------------------------------------------ processes
 
+# A release's launcher has no console on Windows: without this each console program would open one.
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if PLATFORM == "windows" else {}
+
 def kill_tree(pid: int) -> None:
     if PLATFORM == "windows":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, **NO_WINDOW)
     else:
         try:
             os.killpg(pid, signal.SIGKILL)
@@ -965,6 +989,7 @@ class Launcher:
                     capture_output=True,
                     timeout=15,
                     stdin=subprocess.DEVNULL,
+                    **NO_WINDOW,
                 )
                 if proc.returncode == 0:
                     out = proc.stdout.decode("utf-8", "replace")
@@ -1423,7 +1448,8 @@ class Launcher:
                 changes[game["setting"]] = entry["dump"]["path"]
             self._store(changes)
             if PLATFORM == "windows":
-                flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+                # (a console no one sees, shared with the game: detached, the game would open its own)
+                flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
             else:
                 flags = {"start_new_session": True}
             os.makedirs(self.folder, exist_ok=True)

@@ -17,6 +17,7 @@
 
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -201,26 +202,51 @@ bool is_valid_ppc64_elf(const fs::path& elf_path)
            hdr[4] == 2 && hdr[5] == 2 && hdr[18] == 0x00 && hdr[19] == 0x15;
 }
 
+#ifdef _WIN32
+// Runs a program and waits for it. _spawnv joins the arguments with spaces and
+// quotes nothing, so each is quoted here (a path ends in no quote: its last
+// backslashes are doubled).
+int spawn_wait(std::vector<std::string> args)
+{
+    const std::string program = args[0];
+    std::vector<char*> argv;
+    for (auto& a : args) {
+        const size_t slashes = a.size() - (a.find_last_not_of('\\') + 1);
+        a = '"' + a + std::string(slashes, '\\') + '"';
+        argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+    return static_cast<int>(_spawnv(_P_WAIT, program.c_str(), argv.data()));
+}
+#endif
+
 // Opens the Affogato Launcher beside this program (a release) or in the source
 // tree. Returns only when there is none, or on Windows after it closed.
 int open_affogato(const fs::path& exe_dir, const fs::path& self, const fs::path& data_dir)
 {
     std::vector<std::string> args;
-    const fs::path packaged = exe_dir / "affogato" / binary_name("affogato");
+#ifdef _WIN32
+    // A Windows release carries Python itself (scripts/release.py).
+    const fs::path packaged = exe_dir / "affogato" / "pythonw.exe";
+    if (fs::exists(packaged)) args = { packaged.string(), (exe_dir / "affogato" / "affogato.py").string(), "--release" };
+#else
+    const fs::path packaged = exe_dir / "affogato" / "affogato";
     const fs::path source = exe_dir.parent_path() / "launcher" / "affogato.py";
     if (fs::exists(packaged)) args = { packaged.string(), "--release" };
-#ifndef _WIN32
     else if (fs::exists(source)) args = { "python3", source.string() };
 #endif
     else return -1;
     for (const std::string& a : { std::string("--exe"), self.string(), std::string("--data"), data_dir.string() })
         args.push_back(a);
+#ifdef _WIN32
+    // Started from Explorer, the console is this program's own: close it, the launcher has a window.
+    DWORD owners[2];
+    if (GetConsoleProcessList(owners, 2) == 1) FreeConsole();
+    return spawn_wait(args);
+#else
     std::vector<char*> argv;
     for (auto& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);
-#ifdef _WIN32
-    return static_cast<int>(_spawnv(_P_WAIT, argv[0], argv.data()));
-#else
     execvp(argv[0], argv.data());
     std::perror("venide: could not start the Affogato Launcher");
     return -1;
@@ -409,15 +435,15 @@ int main(int argc, char** argv)
     child_args.push_back(elf_path.string());
     for (const auto& a : extra_args) child_args.push_back(a);
 
+#ifdef _WIN32
+    const int rc = spawn_wait(child_args);
+    return rc < 0 ? 1 : rc;
+#else
     std::vector<char*> c_argv;
     c_argv.reserve(child_args.size() + 1);
     for (auto& s : child_args) c_argv.push_back(s.data());
     c_argv.push_back(nullptr);
 
-#ifdef _WIN32
-    intptr_t rc = _spawnv(_P_WAIT, target_bin.string().c_str(), c_argv.data());
-    return rc < 0 ? 1 : static_cast<int>(rc);
-#else
     execv(target_bin.string().c_str(), c_argv.data());
     std::perror("venide: execv failed");
     return 127;
