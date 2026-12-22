@@ -21,6 +21,7 @@
 #include "venide_input.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -32,6 +33,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,10 @@
 #else
 #  include <SDL2/SDL.h>
 #  define VENIDE_INPUT_SDL2 1
+#  if defined(PS3RECOMP_RSX_VULKAN)
+#    include "rsx_vulkan_backend.h"
+#    include "stb_truetype.h" /* implemented in the engine's cellFont.c */
+#  endif
 #endif
 
 extern "C" {
@@ -414,6 +420,7 @@ static std::mutex        g_text_mu;
 static std::u16string    g_text, g_text_prompt;
 static uint32_t          g_text_limit = 0;
 static std::atomic<int>  g_text_state{VENIDE_TEXT_IDLE};
+static std::atomic<bool> g_text_dirty{false};   /* the overlay needs a redraw */
 static std::atomic<bool> g_title_dirty{false};
 static std::atomic<bool> g_window_attached{false};
 
@@ -627,7 +634,7 @@ static void text_put(char16_t ch)
     std::lock_guard<std::mutex> lk(g_text_mu);
     if (g_text_state.load() != VENIDE_TEXT_TYPING || g_text.size() >= g_text_limit) return;
     g_text.push_back(ch);
-    g_title_dirty.store(true);
+    g_text_dirty.store(true);
 }
 
 static void text_put_utf8(const char* s)
@@ -638,21 +645,6 @@ static void text_put_utf8(const char* s)
         cp &= n ? (0x3Fu >> n) : 0x7Fu;
         while (n-- > 0 && (*p & 0xC0) == 0x80) cp = (cp << 6) | (*p++ & 0x3Fu);
         if (cp <= 0xFFFF) text_put(static_cast<char16_t>(cp));
-    }
-}
-
-static void utf8_append(std::string& out, char16_t c)
-{
-    if (c < 0x20) c = u' '; /* prompts carry line breaks */
-    if (c < 0x80) {
-        out += static_cast<char>(c);
-    } else if (c < 0x800) {
-        out += static_cast<char>(0xC0 | (c >> 6));
-        out += static_cast<char>(0x80 | (c & 0x3F));
-    } else {
-        out += static_cast<char>(0xE0 | (c >> 12));
-        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (c & 0x3F));
     }
 }
 
@@ -684,21 +676,14 @@ static bool text_key(uint16_t code, bool pressed)
         if (c) g_text.push_back(c);
     }
 #endif
-    g_title_dirty.store(true);
+    g_text_dirty.store(true);
     return true;
 }
 
 static std::string current_title()
 {
     std::string t = g_base_title;
-    std::lock_guard<std::mutex> lk(g_text_mu);
-    if (g_text_state.load() == VENIDE_TEXT_TYPING) {
-        t += "  [";
-        for (char16_t c : g_text_prompt) utf8_append(t, c);
-        t += ": ";
-        for (char16_t c : g_text) utf8_append(t, c);
-        t += "_  |  Enter = OK, Esc = Cancel]";
-    } else if (g_mouse_captured.load(std::memory_order_acquire)) {
+    if (g_mouse_captured.load(std::memory_order_acquire)) {
         t += "  [Mouse Locked — ";
         t += key_name_of(g_cfg.binds[ACT_MOUSE_CAPTURE]);
         t += " / Esc to release]";
@@ -837,6 +822,31 @@ static void compute_mouse_camera_rad(int dx, int dy, const InputConfig& cfg,
 }
 
 /* ---------------------------------------------------------------------------
+ * Text entry overlay: a panel over the game picture with three centred lines.
+ * platform_show_overlay() runs on the window thread; NULL hides the panel.
+ * -------------------------------------------------------------------------*/
+constexpr int kOverlayW = 1200, kOverlayH = 300, kOverlayPad = 40;
+constexpr int kOverlayLines = 1440;  /* window height the sizes are for; scales with the window */
+
+struct OverlayLine {
+    std::u16string text;
+    int            size, middle;     /* font height and the line's centre, in panel pixels */
+    uint8_t        r, g, b;
+};
+using Overlay = std::array<OverlayLine, 3>;
+
+static Overlay make_overlay_locked() /* g_text_mu held */
+{
+    Overlay o{{
+        { g_text_prompt, 46, 60, 170, 180, 190 },
+        { g_text + u'_', 80, 150, 255, 255, 255 },
+        { u"Enter = OK     Esc = Cancel", 38, 246, 170, 180, 190 },
+    }};
+    for (char16_t& c : o[0].text) if (c < 0x20) c = u' '; /* prompts carry line breaks */
+    return o;
+}
+
+/* ---------------------------------------------------------------------------
  * Platform window/event hooks
  * -------------------------------------------------------------------------*/
 #if defined(VENIDE_INPUT_SDL2)
@@ -934,6 +944,82 @@ static void platform_set_title(const std::string& utf8)
 {
     if (g_sdl_window) SDL_SetWindowTitle(g_sdl_window, utf8.c_str());
 }
+
+#if defined(PS3RECOMP_RSX_VULKAN)
+static_assert(kOverlayW == RSX_VK_OVERLAY_W && kOverlayH == RSX_VK_OVERLAY_H &&
+              kOverlayLines == RSX_VK_OVERLAY_LINES);
+
+/* shortcut: one system font, so characters it lacks (often CJK) draw as boxes; pick a font per character if a title needs them. */
+static const stbtt_fontinfo* overlay_font()
+{
+    static std::vector<char> data;
+    static stbtt_fontinfo    font;
+    static const bool ok = [] {
+        char path[1024] = {};
+        if (FILE* p = popen("fc-match -f '%{file}' sans", "r")) {
+            if (!std::fgets(path, sizeof(path), p)) path[0] = 0;
+            pclose(p);
+        }
+        std::ifstream f(path, std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(f), {});
+        const auto* d = reinterpret_cast<const unsigned char*>(data.data());
+        const int off = data.empty() ? -1 : stbtt_GetFontOffsetForIndex(d, 0);
+        if (off >= 0 && stbtt_InitFont(&font, d, off)) return true;
+        std::fprintf(stderr, "[venide/osk] no usable system font (fc-match gave '%s'): the text box cannot be drawn\n", path);
+        return false;
+    }();
+    return ok ? &font : nullptr;
+}
+
+static void overlay_draw_line(std::vector<uint8_t>& px, const stbtt_fontinfo* font, const OverlayLine& l)
+{
+    int units = 0, ascent = 0, descent = 0;
+    for (char16_t c : l.text) {
+        int adv = 0;
+        stbtt_GetCodepointHMetrics(font, c, &adv, nullptr);
+        units += adv;
+    }
+    if (!units) return;
+    stbtt_GetFontVMetrics(font, &ascent, &descent, nullptr);
+    /* A line too long for the panel shrinks to fit. */
+    const float scale = std::min(stbtt_ScaleForPixelHeight(font, static_cast<float>(l.size)),
+                                 static_cast<float>(kOverlayW - 2 * kOverlayPad) / units);
+    const int baseline = l.middle + static_cast<int>(std::lround((ascent + descent) * scale / 2));
+    float x = (kOverlayW - units * scale) / 2;
+    for (char16_t c : l.text) {
+        int w = 0, h = 0, ox = 0, oy = 0, adv = 0;
+        if (unsigned char* bmp = stbtt_GetCodepointBitmap(font, scale, scale, c, &w, &h, &ox, &oy)) {
+            for (int i = 0; i < w * h; ++i) {
+                const int dx = static_cast<int>(x) + ox + i % w, dy = baseline + oy + i / w;
+                if (dx < 0 || dx >= kOverlayW || dy < 0 || dy >= kOverlayH) continue;
+                uint8_t* p = &px[(static_cast<size_t>(dy) * kOverlayW + dx) * 4];
+                const uint8_t rgb[3] = { l.r, l.g, l.b };
+                for (int k = 0; k < 3; ++k) p[k] = static_cast<uint8_t>(p[k] + (rgb[k] - p[k]) * bmp[i] / 255);
+            }
+            stbtt_FreeBitmap(bmp, nullptr);
+        }
+        stbtt_GetCodepointHMetrics(font, c, &adv, nullptr);
+        x += adv * scale;
+    }
+}
+
+static void platform_show_overlay(const Overlay* o)
+{
+    const stbtt_fontinfo* font = o ? overlay_font() : nullptr;
+    if (!font) { rsx_vulkan_backend_set_overlay(nullptr); return; }
+    std::vector<uint8_t> px(static_cast<size_t>(kOverlayW) * kOverlayH * 4);
+    for (int i = 0; i < kOverlayW * kOverlayH; ++i) {
+        const int x = i % kOverlayW, y = i / kOverlayW;
+        const bool edge = x < 3 || y < 3 || x >= kOverlayW - 3 || y >= kOverlayH - 3;
+        const uint8_t c[4] = { uint8_t(edge ? 120 : 16), uint8_t(edge ? 130 : 20), uint8_t(edge ? 140 : 26), 255 };
+        std::copy(c, c + 4, &px[static_cast<size_t>(i) * 4]);
+    }
+    for (const OverlayLine& l : *o) overlay_draw_line(px, font, l);
+    rsx_vulkan_backend_set_overlay(px.data());
+}
+#else
+static void platform_show_overlay(const Overlay*) {} /* the null backend shows no picture to draw over */
+#endif
 
 #elif defined(_WIN32)
 
@@ -1088,6 +1174,103 @@ static void platform_set_title(const std::string& utf8)
     SetWindowTextW(g_win_hwnd, w.c_str());
 }
 
+/* An owned popup, not a child, which a flip-model swap chain may cover.
+ * It never takes focus, so keys keep going to the game window. */
+static HWND    g_win_overlay = nullptr;
+static Overlay g_win_overlay_lines;
+
+static void overlay_paint(HDC dc, const RECT& rc)
+{
+    const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, RGB(16, 20, 26));
+    FillRect(dc, &rc, brush);
+    SetDCBrushColor(dc, RGB(120, 130, 140));
+    FrameRect(dc, &rc, brush);
+    SetBkMode(dc, TRANSPARENT);
+    for (const OverlayLine& l : g_win_overlay_lines) {
+        const auto* text = reinterpret_cast<const wchar_t*>(l.text.c_str());
+        const int   len  = static_cast<int>(l.text.size());
+        const LONG  room = rc.right - 2 * MulDiv(kOverlayPad, rc.right, kOverlayW);
+        int height = std::max(1, MulDiv(l.size, rc.bottom, kOverlayH));
+        for (int pass = 0; pass < 2; ++pass) { /* a line too long for the panel shrinks to fit */
+            HFONT font = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                     DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            HGDIOBJ old = SelectObject(dc, font);
+            SIZE sz{};
+            GetTextExtentPoint32W(dc, text, len, &sz);
+            const bool fits = sz.cx <= room;
+            if (fits || pass == 1) {
+                SetTextColor(dc, RGB(l.r, l.g, l.b));
+                TextOutW(dc, (rc.right - sz.cx) / 2, MulDiv(l.middle, rc.bottom, kOverlayH) - sz.cy / 2, text, len);
+            }
+            SelectObject(dc, old);
+            DeleteObject(font);
+            if (fits) break;
+            height = std::max(1, MulDiv(height, room, sz.cx));
+        }
+    }
+}
+
+static LRESULT CALLBACK overlay_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT; /* clicks go to the game */
+    if (msg == WM_NCDESTROY) g_win_overlay = nullptr;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        overlay_paint(dc, rc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* Keeps the panel centred while the game window moves or resizes. */
+static void overlay_follow_window()
+{
+    if (!g_win_overlay || !IsWindowVisible(g_win_overlay)) return;
+    RECT rc{};
+    GetClientRect(g_win_hwnd, &rc);
+    POINT mid{ rc.right / 2, rc.bottom / 2 };
+    ClientToScreen(g_win_hwnd, &mid);
+    const int w = std::min<int>(rc.right, MulDiv(rc.bottom, kOverlayW, kOverlayLines));
+    const int h = MulDiv(w, kOverlayH, kOverlayW);
+    RECT cur{};
+    GetWindowRect(g_win_overlay, &cur);
+    const RECT want{ mid.x - w / 2, mid.y - h / 2, mid.x - w / 2 + w, mid.y - h / 2 + h };
+    if (!EqualRect(&cur, &want)) {
+        SetWindowPos(g_win_overlay, nullptr, want.left, want.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+}
+
+static void platform_show_overlay(const Overlay* o)
+{
+    if (!o) {
+        if (g_win_overlay) ShowWindow(g_win_overlay, SW_HIDE);
+        return;
+    }
+    if (!g_win_hwnd) return;
+    if (!g_win_overlay) {
+        WNDCLASSW wc{};
+        wc.style         = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc   = overlay_wndproc;
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.hCursor       = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+        wc.lpszClassName = L"VenideTextOverlay";
+        RegisterClassW(&wc);
+        g_win_overlay = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"",
+                                        WS_POPUP, 0, 0, 1, 1, g_win_hwnd, nullptr, wc.hInstance, nullptr);
+        if (!g_win_overlay) return;
+    }
+    g_win_overlay_lines = *o;
+    ShowWindow(g_win_overlay, SW_SHOWNOACTIVATE);
+    overlay_follow_window();
+    InvalidateRect(g_win_overlay, nullptr, FALSE);
+}
+
 #elif defined(__APPLE__)
 
 static bool mac_app_active()
@@ -1159,7 +1342,8 @@ static void platform_apply_capture_on_window_thread(bool want)
     g_mouse_captured.store(want, std::memory_order_release);
 }
 
-static void platform_set_title(const std::string&) {} /* shortcut: no title feedback on macOS, typing is blind there */
+static void platform_set_title(const std::string&) {}
+static void platform_show_overlay(const Overlay*) {} /* shortcut: nothing drawn on macOS, typing is blind there; needs a Metal overlay */
 
 #endif
 
@@ -1246,6 +1430,17 @@ extern "C" void venide_input_frame_tick(void)
         }
     }
     if (g_title_dirty.exchange(false)) platform_set_title(current_title());
+    if (g_text_dirty.exchange(false)) {
+        std::optional<Overlay> o;
+        {
+            std::lock_guard<std::mutex> lk(g_text_mu);
+            if (g_text_state.load() == VENIDE_TEXT_TYPING) o = make_overlay_locked();
+        }
+        platform_show_overlay(o ? &*o : nullptr);
+    }
+#if defined(_WIN32)
+    overlay_follow_window();
+#endif
 }
 
 extern "C" int venide_input_text_begin(const uint16_t* prompt, const uint16_t* initial, uint32_t limit)
@@ -1258,7 +1453,7 @@ extern "C" int venide_input_text_begin(const uint16_t* prompt, const uint16_t* i
     for (; initial && *initial && g_text.size() < limit; ++initial) g_text.push_back(static_cast<char16_t>(*initial));
     g_text_limit = limit;
     g_text_state.store(VENIDE_TEXT_TYPING);
-    g_title_dirty.store(true);
+    g_text_dirty.store(true);
     return 1;
 }
 
@@ -1283,7 +1478,7 @@ extern "C" uint32_t venide_input_text_end(uint16_t* out, uint32_t cap)
         }
         g_text.clear();
         g_text_state.store(VENIDE_TEXT_IDLE);
-        g_title_dirty.store(true);
+        g_text_dirty.store(true);
     }
     clear_all_inputs(); /* the Enter that confirmed must not land on a pad bind */
     return n;
