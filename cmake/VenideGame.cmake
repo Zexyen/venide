@@ -151,6 +151,7 @@ function(venide_add_game_target)
         "${PS3RECOMP_DIR}/runtime/syscalls"
         "${PS3RECOMP_DIR}/runtime/platform"
         "${PS3RECOMP_DIR}/libs/video"
+        "${PS3RECOMP_DIR}/libs/font"
     )
 
     target_link_libraries(${VG_TARGET} PRIVATE

@@ -4,11 +4,14 @@
  * Compiles standalone against SDL2 headers (with fake SDL stubs so it runs
  * headless without a display server):
  *   c++ -std=c++20 -DVENIDE_INPUT_TESTING -I port/common -I /usr/include/SDL2 \
+ *       -I engine/include -I engine/libs/video -I engine/libs/font \
  *       port/common/tests/test_venide_input.cpp -o /tmp/test_venide_input && /tmp/test_venide_input
  */
 #ifndef VENIDE_INPUT_TESTING
 #define VENIDE_INPUT_TESTING
 #endif
+#define PS3RECOMP_RSX_VULKAN 1       /* the overlay goes to the fake below */
+#define STB_TRUETYPE_IMPLEMENTATION
 #include "../venide_input.cpp"
 
 #include <cassert>
@@ -34,6 +37,7 @@ static SDL_EventFilter s_installed_filter = nullptr;
 static void* s_installed_userdata = nullptr;
 static SDL_bool s_rel_mode = SDL_FALSE;
 static std::string s_win_title;
+static std::vector<uint8_t> s_overlay; /* empty while hidden */
 
 extern "C" {
 void SDL_SetEventFilter(SDL_EventFilter filter, void* userdata)
@@ -46,6 +50,11 @@ SDL_Window* SDL_GetMouseFocus(void) { return reinterpret_cast<SDL_Window*>(0x1);
 SDL_Window* SDL_GetWindowFromID(Uint32) { return reinterpret_cast<SDL_Window*>(0x1); }
 int SDL_SetRelativeMouseMode(SDL_bool enabled) { s_rel_mode = enabled; return 0; }
 void SDL_SetWindowTitle(SDL_Window*, const char* title) { s_win_title = title ? title : ""; }
+void rsx_vulkan_backend_set_overlay(const void* rgba)
+{
+    const auto* p = static_cast<const uint8_t*>(rgba);
+    s_overlay.assign(p, p ? p + RSX_VK_OVERLAY_W * RSX_VK_OVERLAY_H * 4 : p);
+}
 }
 #endif
 
@@ -335,7 +344,9 @@ static void test_text_entry()
     const uint16_t initial[] = { 'R', 'a', 0 };
     assert(venide_input_text_begin(prompt, initial, 5) == 1);
     venide_input_frame_tick();
-    assert(s_win_title.find("Name: Ra_") != std::string::npos);
+    const std::vector<uint8_t> first = s_overlay;
+    assert(std::count(first.begin(), first.end(), 255) > kOverlayW * kOverlayH); /* white text, not just alpha */
+    assert(s_win_title == "Armored Core V");
 
     /* Typing edits the text, respects the limit, and never reaches pad or cellKb */
     s_kb_received.clear();
@@ -349,9 +360,9 @@ static void test_text_entry()
     venide_input_flush_kb();
     assert(s_kb_received.empty());
     venide_input_frame_tick();
-    assert(s_win_title.find("Name: Rav\xC3\xA9_") != std::string::npos);
+    assert(!s_overlay.empty() && s_overlay != first);
 
-    /* Enter confirms; the text comes back as UTF-16 and the title is restored */
+    /* Enter confirms; the text comes back as UTF-16 and the overlay goes away */
     assert(venide_input_text_state() == VENIDE_TEXT_TYPING);
     tap(kCodeReturn);
     assert(venide_input_text_state() == VENIDE_TEXT_OK);
@@ -360,7 +371,16 @@ static void test_text_entry()
     assert(out[0] == 'R' && out[1] == 'a' && out[2] == 'v' && out[3] == 0x00E9);
     assert(venide_input_text_state() == VENIDE_TEXT_IDLE);
     venide_input_frame_tick();
-    assert(s_win_title == "Armored Core V");
+    assert(s_overlay.empty() && s_win_title == "Armored Core V");
+
+    /* A line longer than the panel shrinks instead of running over the border */
+    const std::vector<uint16_t> wide(64, 'W');
+    std::vector<uint16_t> longest = wide;
+    longest.push_back(0);
+    assert(venide_input_text_begin(nullptr, longest.data(), 64) == 1);
+    venide_input_frame_tick();
+    for (int y = 3; y < kOverlayH - 3; ++y) assert(s_overlay[(y * kOverlayW + kOverlayPad / 2) * 4] == 16);
+    assert(venide_input_text_end(nullptr, 0) == 0);
 
     /* Esc cancels and yields no text */
     assert(venide_input_text_begin(nullptr, initial, 5) == 1);

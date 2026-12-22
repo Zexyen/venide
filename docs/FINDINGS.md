@@ -240,7 +240,9 @@ Verdict Day as well:
    directly without `cellOskDialogInit` and listen on sysutil slot 3 for `0x502`
    (`LOADED`), `0x503` (`FINISHED`), and `0x504` (`UNLOADED`). The player types
    on the host keyboard (SDL text events on Linux, `WM_CHAR` on Windows); the
-   window title shows the prompt and the text, Enter confirms, Esc cancels, and
+   panel over the game picture shows the prompt and the text (drawn by the Vulkan
+   backend's `set_overlay` on Linux, an owned popup on Windows, nothing on macOS
+   yet), Enter confirms, Esc cancels, and
    keys stay off `cellPad`/`cellKb` meanwhile. `FINISHED` is queued from the
    title's own `cellSysutilCheckCallback` poll. `VENIDE_OSK_TEXT`, or a run
    with no window, answers at once (falling back to the title's default text,
