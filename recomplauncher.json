@@ -117,7 +117,8 @@
   },
   "exit_codes": {
     "65": "The PS3 dump or EBOOT.elf isn't a valid Armored Core V (BLUS30516) or Verdict Day (BLUS31194) executable. Pick your dump again in ASSEMBLY.",
-    "66": "The Armored Core V or Verdict Day game dump or decrypted EBOOT.elf could not be found. Pick your copy again in ASSEMBLY."
+    "66": "The Armored Core V or Verdict Day game dump or decrypted EBOOT.elf could not be found. Pick your copy again in ASSEMBLY.",
+    "67": "This processor has no AVX2, which the game needs."
   },
   "groups": [
     {

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import glob
 import hashlib
 import hmac
 import http.server
@@ -150,6 +151,8 @@ def exit_message(game: dict, code: int):
             "The %s game dump or decrypted EBOOT.elf could not be found. Pick your copy again in ASSEMBLY."
             % game["title"]
         )
+    if code == 67:
+        return "This processor has no AVX2, which %s needs." % game["title"]
     return None
 
 
@@ -523,6 +526,63 @@ def check_game(path, game: dict, builds_override: dict | None = None, all_games:
     )
 
 
+# ------------------------------------------------------------------ RPCS3 (a prebuilt release has it decrypt)
+
+RPCS3_CONFIGS = ("~/.config/rpcs3", "~/.var/app/net.rpcs3.RPCS3/config/rpcs3")
+
+
+def _yml_values(path: str) -> dict:
+    """The top-level `key: value` lines of an RPCS3 .yml file."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            pairs = re.findall(r"^([^\s#][^\n]*?):[ \t]+([^\n]+?)[ \t\r]*$", handle.read(), re.M)
+    except OSError:
+        return {}
+    return {key.strip("\"'"): value.strip("\"'") for key, value in pairs}
+
+
+def rpcs3_paths(title_id: str) -> dict:
+    """Where RPCS3 has a title: its disc folder, installed update, dev_hdd0 and dev_flash (None when absent)."""
+    found = {"disc": None, "update_eboot": None, "hdd0": None, "dev_flash": None}
+    for config in map(os.path.expanduser, RPCS3_CONFIGS):
+        if not os.path.isdir(config):
+            continue
+        vfs = _yml_values(os.path.join(config, "vfs.yml"))
+        base = vfs.get("$(EmulatorDir)") or config + "/"
+
+        def mount(name):
+            path = vfs.get("/%s/" % name) or "$(EmulatorDir)%s/" % name
+            return os.path.abspath(path.replace("$(EmulatorDir)", base))
+
+        disc = _yml_values(os.path.join(config, "games.yml")).get(title_id)
+        update = os.path.join(mount("dev_hdd0"), "game", title_id, "USRDIR", "EBOOT.BIN")
+        if not found["disc"] and disc and os.path.isdir(os.path.join(disc, "PS3_GAME")):
+            found["disc"] = os.path.abspath(disc)
+        if not found["update_eboot"] and os.path.isfile(update):
+            found.update(update_eboot=update, hdd0=mount("dev_hdd0"))
+        if not found["dev_flash"] and os.path.isdir(os.path.join(mount("dev_flash"), "sys")):
+            found["dev_flash"] = mount("dev_flash")
+    return found
+
+
+def rpcs3_command(folder: str):
+    """The command that runs RPCS3 with access to `folder`, or None when it isn't installed."""
+    found = shutil.which("rpcs3")
+    if found:
+        return [found]
+    if shutil.which("flatpak") and subprocess.run(
+        ["flatpak", "info", "net.rpcs3.RPCS3"], capture_output=True, stdin=subprocess.DEVNULL
+    ).returncode == 0:
+        return ["flatpak", "run", "--env=QT_QPA_PLATFORM=offscreen", "--filesystem=" + folder, "net.rpcs3.RPCS3"]
+    images = [
+        path
+        for place in ("~/Applications", "~/.local/bin", "~/Downloads", "~")
+        for path in sorted(glob.glob(os.path.join(os.path.expanduser(place), "[Rr][Pp][Cc][Ss]3*.AppImage")))
+        if os.access(path, os.X_OK)
+    ]
+    return images[-1:] or None
+
+
 # ------------------------------------------------------------------ processes
 
 def kill_tree(pid: int) -> None:
@@ -693,7 +753,8 @@ class Launcher:
         )
         self.folder = os.path.abspath(data or default_data_dir(self.exe))
         self.ui = os.path.join(HERE, "ui")
-        self.work = os.path.join(self.repo, "build", "launcher")
+        # A release's own folder may be read-only (an AppImage).
+        self.work = os.path.join(self.folder, "launcher") if self.release else os.path.join(self.repo, "build", "launcher")
         self.build_log = os.path.join(self.work, "build.log")
         self.state_file = os.path.join(self.work, "state.json")
         self.build_pid = os.path.join(self.work, "build.pid")
@@ -760,6 +821,9 @@ class Launcher:
 
     def _default_source_path(self, gid: str):
         """Auto-detect local RPCS3 dump from games/<id>/game.json if present on disk."""
+        if self.release:
+            found = rpcs3_paths(self._game_entry(gid)["title_id"])
+            return found["update_eboot"] or found["disc"]
         meta = self.meta.get(gid) or {}
         builds = meta.get("builds") or {}
         target = meta.get("target_build")
@@ -820,13 +884,66 @@ class Launcher:
         if cache_key and cache_key in self.game_cache:
             return dict(self.game_cache[cache_key])
         info = check_game(path, g, builds_override=g["builds"], all_games=self.games)
-        if info["status"] == "verified":
+        if self.release and info["status"] == "verified":
+            info = self._complete_dump(g, info)
+        elif info["status"] == "verified":
             vfs, hdd0 = self._resolve_vfs_and_hdd0(gid, info)
             info["vfs_root"] = vfs
             info["hdd0_root"] = hdd0
         if cache_key:
             self.game_cache[cache_key] = info
         return dict(info)
+
+    def _complete_dump(self, g: dict, info: dict) -> dict:
+        """A release runs one version of the executable and needs the disc's data too: find the
+        half the player didn't choose where RPCS3 has it."""
+        target = g["target_build"]
+        version, rpcs3 = g["builds"][target]["app_ver"], rpcs3_paths(g["title_id"])
+        disc = info["vfs_root"] if info["vfs_root"] and os.path.isdir(os.path.join(info["vfs_root"], "PS3_GAME")) else None
+        if info["variant"] != target:
+            update = check_game(rpcs3["update_eboot"], g, builds_override=g["builds"], all_games=self.games)
+            if update["variant"] != target:
+                return dict(info, status="needs_update", message=(
+                    "This is version %s. Venide needs update %s: install it in RPCS3, then check again."
+                    % (info["app_ver"], version)))
+            info = dict(update, path=info["path"])
+        disc = disc or rpcs3["disc"]
+        if not disc:
+            return dict(info, status="needs_disc", message=(
+                "Update %s is here, but not the disc's data. Choose your %s disc folder (the one holding PS3_GAME)."
+                % (version, g["title"])))
+        hdd0 = info["hdd0_root"] or rpcs3["hdd0"]
+        if not hdd0:
+            return dict(info, status="needs_update", message=(
+                "Venide also needs the data of update %s: install it in RPCS3, then check again." % version))
+        return dict(info, vfs_root=disc, hdd0_root=hdd0, dev_flash=rpcs3["dev_flash"])
+
+    def _decrypt(self, gid: str) -> None:
+        """Release: decrypt a copy of the verified EBOOT.BIN with the player's RPCS3, once."""
+        dump, elf = self.game_dump(gid), self._extracted_elf(gid)
+        if dump["status"] != "verified" or dump["kind"] == "ELF" or os.path.isfile(elf):
+            return
+        folder = os.path.dirname(elf)
+        command = rpcs3_command(folder)
+        if not command:
+            raise ApiError(409, "RPCS3 is needed once, to decrypt EBOOT.BIN. Install it, or choose a decrypted EBOOT.elf.")
+        os.makedirs(folder, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            shutil.copyfile(dump["eboot"], os.path.join(work, "EBOOT.BIN"))
+            try:
+                done = subprocess.run(
+                    command + ["--decrypt", os.path.join(work, "EBOOT.BIN")],
+                    env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+                )
+                print(done.stdout.decode("utf-8", "replace"), flush=True)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise ApiError(500, "RPCS3 couldn't decrypt EBOOT.BIN: %s" % exc)
+            made = os.path.join(work, "EBOOT.elf")
+            expected = self._game_entry(gid)["builds"][dump["variant"]]["elf_sha256"]
+            if not os.path.isfile(made) or sha256_file(made) != expected:
+                raise ApiError(500, "RPCS3 couldn't decrypt EBOOT.BIN. Start RPCS3 once and check the game runs there.")
+            os.replace(made, elf)
 
     def built_games(self) -> set:
         """Games with a built per-game executable beside `venide` (via --list-games or file probe)."""
@@ -865,6 +982,8 @@ class Launcher:
         return set(self.list_cache[1])
 
     def _extracted_elf(self, gid: str) -> str:
+        if self.release:
+            return os.path.join(self.folder, "games", gid, "EBOOT.elf")
         return os.path.join(self.repo, "games", gid, "extracted", "EBOOT.elf")
 
     @property
@@ -877,7 +996,9 @@ class Launcher:
         exe = process_exe(pid)
         if not exe:
             return False
-        return same_file(exe, self.exe) or any(same_file(exe, self._game_binary(g)) for g in GAME_IDS)
+        games = [self._game_binary(g) for g in GAME_IDS]
+        games += [os.path.splitext(g)[0] + "-avx512" + EXE_EXT for g in games]  # venide's pick on newer processors
+        return any(same_file(exe, path) for path in [self.exe] + games)
 
     def settings_object(self) -> dict:
         return {
@@ -1002,7 +1123,8 @@ class Launcher:
         games_out = []
         for g in self.games:
             dump = dumps[g["id"]]
-            has_elf = (dump.get("kind") == "ELF" and bool(dump.get("eboot"))) or os.path.isfile(
+            # (a release decrypts when the game is first started)
+            has_elf = self.release or (dump.get("kind") == "ELF" and bool(dump.get("eboot"))) or os.path.isfile(
                 self._extracted_elf(g["id"])
             )
             games_out.append(
@@ -1280,6 +1402,8 @@ class Launcher:
     def play(self, body: dict) -> dict:
         game = self._game(body)
         with self.lock:
+            if self.release:
+                self._decrypt(game["id"])
             state = self.state()
             entry = next(g for g in state["games"] if g["id"] == game["id"])
             if not entry["ready"]:
@@ -1304,10 +1428,14 @@ class Launcher:
                 flags = {"start_new_session": True}
             os.makedirs(self.folder, exist_ok=True)
             os.makedirs(self.saves_dir, exist_ok=True)
+            env = dict(os.environ)
+            if entry["dump"].get("dev_flash"):
+                env.setdefault("PS3_DEV_FLASH", entry["dump"]["dev_flash"])
             with open(self.game_log, "wb") as log:
                 self.game_proc = subprocess.Popen(
                     entry["command"],
-                    cwd=os.path.dirname(self.exe),
+                    cwd=self.folder if self.release else os.path.dirname(self.exe),
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -1524,6 +1652,13 @@ def main(argv=None) -> int:
     parser.add_argument("--no-window", action="store_true", help="don't open a browser window")
     args = parser.parse_args(argv)
 
+    if getattr(sys, "frozen", False):
+        # PyInstaller points this at its own libraries: the browser, RPCS3 and the game need the system's.
+        original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        if original is not None:
+            os.environ["LD_LIBRARY_PATH"] = original
+
     launcher = Launcher(exe=args.exe, data=args.data, release=True if args.release else None)
     server = make_server(launcher, args.port)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
@@ -1561,6 +1696,9 @@ def main(argv=None) -> int:
             if launcher.building:
                 launcher.stop_build()
         server.shutdown()
+        if launcher.release and launcher.game_proc:
+            # An AppImage is unmounted when its first process ends, under a game still running from it.
+            launcher.game_proc.wait()
     return 0
 
 

@@ -987,7 +987,8 @@ struct VenideEfSlot {
     int                     waiters = 0;
 };
 
-static VenideEfSlot            g_ef_slots[kVenideMaxEventFlags];
+// Never destroyed: a game thread may still wait in a slot, and glibc's exit() would wait for it.
+static VenideEfSlot* const     g_ef_slots = new VenideEfSlot[kVenideMaxEventFlags];
 static std::mutex              g_ef_table_mtx;
 static std::atomic<int>        g_ef_ppu_waiters{0};
 static void (*g_prev_spu_commit_hook)(uint32_t)  = nullptr;
@@ -1420,7 +1421,8 @@ extern "C" void spurs_job_set_spu_num(uint32_t n);
 static std::mutex              g_jq_mu;
 static std::mutex              g_jq_pop_mu;
 static std::mutex              g_jq_worker_mu;
-static std::condition_variable g_jq_worker_cv;
+// Never destroyed: the workers wait on it for good, and glibc's exit() would wait for them.
+static std::condition_variable& g_jq_worker_cv = *new std::condition_variable;
 static std::atomic<bool>       g_jq_worker_started{false};
 static std::atomic<uint64_t>   g_jq_epoch{0};
 static std::atomic<int>        g_jq_waiters{0};
@@ -1812,9 +1814,10 @@ static void hle_venide_jq_port_init_desc(ppu_context* ctx)
 
     /* Expand tiny SPU descriptor buffers (ACV uses numDesc=43 on a 1632-entry
      * EdgeGeometry_JobQueue ring, forcing spu_0001 into a stop-and-wait
-     * PortTrySync spin barrier every 43 jobs). Override with VENIDE_JQ_DESC_COUNT=0
-     * to keep the original count. */
-    uint32_t want_desc = 512u;
+     * PortTrySync spin barrier every 43 jobs). A street scene queues up to ~800,
+     * so 512 still stalled it. Override with VENIDE_JQ_DESC_COUNT=0 to keep the
+     * original count. */
+    uint32_t want_desc = 1024u;
     if (const char* e = std::getenv("VENIDE_JQ_DESC_COUNT"); e && *e) {
         long v = std::strtol(e, nullptr, 10);
         want_desc = (v >= 0 && v <= 1024) ? (uint32_t)v : 0u;
