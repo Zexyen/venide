@@ -27,6 +27,7 @@ RELEASE = ROOT / "build" / "release"
 IMAGE = "venide-linux"
 GAME = "acv"  # shortcut: one game, add acvd once its release build has been played
 PROGRAMS = ("venide", f"venide-{GAME}", f"venide-{GAME}-avx512")
+SDL3 = "libSDL3.so.0"  # the game loads it from its own folder (packaging/linux/Dockerfile)
 SYSTEM_LIBS = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "ld-linux-x86-64.so.2"}
 
 BUILD = f"""set -e
@@ -39,6 +40,7 @@ for avx512 in OFF ON; do
         -DCMAKE_C_FLAGS="-ffile-prefix-map=/src/= -ffile-prefix-map=/build/=" \\
         -DCMAKE_CXX_FLAGS="-ffile-prefix-map=/src/= -ffile-prefix-map=/build/=" \\
         -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -static-libstdc++ -static-libgcc" \\
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \\
         -DCMAKE_PREFIX_PATH=/opt/deps -DVENIDE_GAMES={GAME} -DPS3RECOMP_RSX_VULKAN=ON \\
         -DPS3RECOMP_ATRAC_LGPL=OFF -DVENIDE_SPU_AVX512=$avx512 -DVENIDE_SPU_FIRMWARE=OFF
     grep -q "PS3RECOMP_HAVE_SPIRV_TRANSLATION=1" $dir/build.ninja || {{ echo "glslang was not found"; exit 1; }}
@@ -51,6 +53,7 @@ done
 strip -o /out/venide /build/cmake/venide
 strip -o /out/venide-{GAME} /build/cmake/venide-{GAME}
 strip -o /out/venide-{GAME}-avx512 /build/cmake-avx512/venide-{GAME}
+cp -L /opt/deps/lib/{SDL3} /out/
 cd /build && rm -rf affogato
 pyinstaller --noconfirm --log-level WARN --onedir --name affogato --distpath /build --workpath /build/pyinstaller \\
     --specpath /build --add-data /src/launcher/ui:ui --add-data /src/launcher/settings.json:. \\
@@ -110,7 +113,7 @@ def stage(appdir: Path, version: str) -> None:
     bin_dir, doc = appdir / "usr/bin", appdir / "usr/share/doc/venide"
     doc.mkdir(parents=True)
     shutil.copytree(OUT / "affogato", bin_dir / "affogato", symlinks=True)
-    for exe in PROGRAMS:
+    for exe in (*PROGRAMS, SDL3):
         shutil.copy2(OUT / exe, bin_dir / exe)
     for path in ("assets/icon.png", "assets/venide-patch.png", "games/acv/game.json", "games/acvd/game.json"):
         (bin_dir / "affogato" / path).parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +151,7 @@ def main() -> None:
         run(["docker", "build", "-t", IMAGE, ROOT / "packaging" / "linux"])
         container(BUILD, "venide_linux:/build", f"{OUT}:/out")
 
-    for exe in PROGRAMS:
+    for exe in (*PROGRAMS, SDL3):
         check_program(OUT / exe, game_elf)
     RELEASE.mkdir(parents=True, exist_ok=True)
     name = f"{meta['release']['name']}-{meta['version']}-linux-x64.AppImage"
