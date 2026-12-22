@@ -987,7 +987,8 @@ struct VenideEfSlot {
     int                     waiters = 0;
 };
 
-static VenideEfSlot            g_ef_slots[kVenideMaxEventFlags];
+// Never destroyed: a game thread may still wait in a slot, and glibc's exit() would wait for it.
+static VenideEfSlot* const     g_ef_slots = new VenideEfSlot[kVenideMaxEventFlags];
 static std::mutex              g_ef_table_mtx;
 static std::atomic<int>        g_ef_ppu_waiters{0};
 static void (*g_prev_spu_commit_hook)(uint32_t)  = nullptr;
@@ -1420,7 +1421,8 @@ extern "C" void spurs_job_set_spu_num(uint32_t n);
 static std::mutex              g_jq_mu;
 static std::mutex              g_jq_pop_mu;
 static std::mutex              g_jq_worker_mu;
-static std::condition_variable g_jq_worker_cv;
+// Never destroyed: the workers wait on it for good, and glibc's exit() would wait for them.
+static std::condition_variable& g_jq_worker_cv = *new std::condition_variable;
 static std::atomic<bool>       g_jq_worker_started{false};
 static std::atomic<uint64_t>   g_jq_epoch{0};
 static std::atomic<int>        g_jq_waiters{0};
