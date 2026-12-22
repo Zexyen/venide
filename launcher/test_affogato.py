@@ -472,6 +472,24 @@ class ServerAndPipeline(unittest.TestCase):
             self.assertEqual(launch["argv"][launch["argv"].index("--vfs") + 1], disc)
             self.assertEqual(launch["cwd"], rel.folder)
 
+    def test_windows_finds_rpcs3_where_it_was_unpacked(self):
+        with tempfile.TemporaryDirectory() as root:
+            rpcs3, disc = os.path.join(root, "Downloads", "rpcs3-v0.0.40"), os.path.join(root, "disc")
+            eboot = os.path.join(rpcs3, "dev_hdd0", "game", "BLUS30516", "USRDIR", "EBOOT.BIN")
+            for folder in (os.path.join(rpcs3, "config"), os.path.join(rpcs3, "dev_flash", "sys"),
+                           os.path.dirname(eboot), os.path.join(disc, "PS3_GAME")):
+                os.makedirs(folder)
+            for path, text in ((eboot, ""), (os.path.join(rpcs3, "rpcs3.exe"), ""),
+                               (os.path.join(rpcs3, "config", "games.yml"), "BLUS30516: %s/\n" % disc)):
+                with open(path, "w", encoding="utf-8") as h:
+                    h.write(text)
+            with mock.patch.object(affogato, "PLATFORM", "windows"), \
+                    mock.patch.dict(os.environ, {"USERPROFILE": root, "PATH": ""}):
+                self.assertEqual(affogato.rpcs3_paths("BLUS30516"), {
+                    "disc": disc, "update_eboot": eboot, "hdd0": os.path.join(rpcs3, "dev_hdd0"),
+                    "dev_flash": os.path.join(rpcs3, "dev_flash")})
+                self.assertEqual(affogato.rpcs3_command(root), [os.path.join(rpcs3, "rpcs3.exe")])
+
     def test_commands_drive_build_venide(self):
         dumps = {
             "acv": {"status": "verified", "eboot": "/acv/EBOOT.BIN", "variant": "update_103"},

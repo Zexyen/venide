@@ -50,7 +50,7 @@ games/
   acvd/               game.json & config.toml for Armored Core: Verdict Day
 scripts/
   build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
-  release.py          Linux release: container build -> AppImage (needs Docker)
+  release.py          Releases: container build -> AppImage, or a Windows .zip (needs Docker)
 packaging/linux/      The release build container
 docs/
   FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
@@ -64,13 +64,17 @@ build trees (`build/`) are gitignored and never committed.
 
 ## Playing a release
 
-Linux (x86-64) with *Armored Core V* only, so far. You need a processor with
-AVX2, Vulkan 1.1, and [RPCS3](https://rpcs3.net) with the PS3 firmware, your
+Linux and Windows 10/11 (x86-64) with *Armored Core V* only, so far. You need a
+processor with AVX2, Vulkan 1.1, and [RPCS3](https://rpcs3.net) with the PS3 firmware, your
 dump of `BLUS30516` (as a folder) and its 01.03 update installed.
+
+On Linux:
 
 ```sh
 chmod +x Venide-PC-*.AppImage && ./Venide-PC-*.AppImage
 ```
+
+On Windows, extract the whole `.zip` to a folder of yours and start `venide.exe`.
 
 The Affogato Launcher opens, finds the game where RPCS3 has it, and has RPCS3
 decrypt `EBOOT.BIN` the first time you play. More in
@@ -82,6 +86,8 @@ decrypt `EBOOT.BIN` the first time you play. More in
 - Python 3.10+
 - Clang or GCC (Linux/macOS) or Visual Studio 2022 / clang-cl (Windows), CMake 3.20+, Ninja
 - SDL2 (Linux/macOS)
+- The Vulkan headers and glslang (Linux/Windows; on Windows from the Vulkan SDK, or pass
+  `-DPS3RECOMP_VULKAN_INCLUDE_DIR` and `-DCMAKE_PREFIX_PATH`)
 - Your own legally dumped copy of *Armored Core V* (`BLUS30516`) and/or
   *Armored Core: Verdict Day* (`BLUS31194`), plus a way to decrypt `EBOOT.BIN`
   (e.g. RPCS3's `--decrypt`)
@@ -108,7 +114,7 @@ python3 scripts/build_venide.py analyze --game acvd
 python3 scripts/build_venide.py lift --game acvd --spu
 
 # 4. Configure and build (auto-detects lifted games, plus `venide` launcher)
-#    (--vulkan: the renderer on Linux; leave it out on Windows and macOS)
+#    (--vulkan: the renderer on Linux; Windows has it by default, leave it out on macOS)
 python3 scripts/build_venide.py build --game acvd --vulkan
 
 # 5. Launch via the unified launcher

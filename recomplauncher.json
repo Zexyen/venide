@@ -70,7 +70,7 @@
     "windows": {
       "version": "10",
       "graphics": {
-        "d3d12": "12.0"
+        "vulkan": "1.1"
       }
     },
     "linux": {

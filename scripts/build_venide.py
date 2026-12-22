@@ -340,7 +340,7 @@ def main() -> None:
     ap.add_argument("--spu-only", action="store_true", help="Only lift SPU ELFs/PIC overlays/jobs (skip PPU lift)")
     ap.add_argument("--relift-spu", action="store_true", help="Pass --relift to build_spu_workloads.py")
     ap.add_argument("--dev-flash", default=None, help="Explicit path to PS3 dev_flash directory (for flashMP3.pic)")
-    ap.add_argument("--vulkan", action="store_true", help="Enable PS3RECOMP_RSX_VULKAN on Linux")
+    ap.add_argument("--vulkan", action="store_true", help="Enable PS3RECOMP_RSX_VULKAN on Linux (Windows always has it)")
     ap.add_argument("--gcc", action="store_true", help="Use default compiler instead of preferring Clang + lld")
     ap.add_argument("--build-type", default=None, help="CMAKE_BUILD_TYPE (default: toolkit -O1)")
     ap.add_argument("--auto-games", action="store_true",

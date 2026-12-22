@@ -81,7 +81,8 @@ void     venide_jq_get_qstats(uint64_t* qsum, uint64_t* qmax, uint64_t* ifsum);
 /* ---------------------------------------------------------------------------
  * RSX present backend selection
  * -----------------------------------------------------------------------*/
-#if defined(_WIN32)
+/* (a Windows build with PS3RECOMP_RSX_VULKAN takes Vulkan, as the release does) */
+#if defined(_WIN32) && !defined(PS3RECOMP_RSX_VULKAN)
 extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_d3d12_backend_present(void);
 extern "C" int  rsx_d3d12_backend_pump_messages(void);
