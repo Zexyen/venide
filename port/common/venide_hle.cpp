@@ -1814,9 +1814,10 @@ static void hle_venide_jq_port_init_desc(ppu_context* ctx)
 
     /* Expand tiny SPU descriptor buffers (ACV uses numDesc=43 on a 1632-entry
      * EdgeGeometry_JobQueue ring, forcing spu_0001 into a stop-and-wait
-     * PortTrySync spin barrier every 43 jobs). Override with VENIDE_JQ_DESC_COUNT=0
-     * to keep the original count. */
-    uint32_t want_desc = 512u;
+     * PortTrySync spin barrier every 43 jobs). A street scene queues up to ~800,
+     * so 512 still stalled it. Override with VENIDE_JQ_DESC_COUNT=0 to keep the
+     * original count. */
+    uint32_t want_desc = 1024u;
     if (const char* e = std::getenv("VENIDE_JQ_DESC_COUNT"); e && *e) {
         long v = std::strtol(e, nullptr, 10);
         want_desc = (v >= 0 && v <= 1024) ? (uint32_t)v : 0u;
