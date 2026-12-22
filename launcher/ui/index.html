@@ -645,6 +645,8 @@ const DUMP_WORD = {
   not_found: "Not Found",
   wrong_game: "Wrong Game",
   unreadable: "Unreadable",
+  needs_update: "Needs Update",
+  needs_disc: "Needs Disc",
 };
 const isRelease = () => S && S.mode === "release";
 function buildPhase(b) {
@@ -660,13 +662,10 @@ function why(g) {
   const b = S.build, ph = buildPhase(b);
   if (S.game_running) return {text: `${gameOf(S.running_game)?.title || "The game"} is running. Settings are locked until it closes.`};
   if (ph === "running") return {text: `Building Venide: ${b.steps[b.current]?.name ?? "working"}.`};
+  if (isRelease() && !g.built) return {text: `This release doesn't include ${g.title} yet.`};
   if (g.dump.status === "missing") return {text: `Choose your ${g.title} PS3 dump in Assembly.`};
   if (g.dump.status !== "verified") return {text: g.dump.message || `The ${g.title} dump can't be used. Choose it again in Assembly.`, bad: true};
-  if (isRelease()) {
-    if (!b.exists || !g.built) return {text: `The ${g.binary} executable is missing from this release folder.`, bad: true};
-    if (!g.has_elf) return {text: `Decrypted EBOOT.elf is needed for ${g.title}. Point Assembly to EBOOT.elf.`};
-    return null;
-  }
+  if (isRelease()) return null;
   if (ph === "failed") return {text: "The last build failed. Open Assembly to see the log and retry.", bad: true};
   if (!b.exists || !g.built) return {text: `The ${g.title} dump checks out. Build ${g.binary} in Assembly.`};
   if (!g.has_elf) return {text: `Run Assembly to decrypt EBOOT.BIN for ${g.title}.`};
@@ -675,7 +674,7 @@ function why(g) {
 function nextStep() {
   const x = S.last_exit;
   if (x && x.message && !S.game_running) return {text: x.message, bad: x.code !== 0};
-  if (!verified().length && !S.game_running && !S.build.running) return {text: "Choose your Armored Core V or Verdict Day PS3 dump in Assembly to get started."};
+  if (!isRelease() && !verified().length && !S.game_running && !S.build.running) return {text: "Choose your Armored Core V or Verdict Day PS3 dump in Assembly to get started."};
   const g = gameOf(focusGame) || S.games[0], w = why(g);
   return w || {text: `Ready for sortie: ${g.title}.`};
 }
@@ -689,10 +688,11 @@ function bandFor() {
   if (screen === "setup") {
     if (ph === "running") return {text: "A build is running. Open it with View Build."};
     if (S.game_running) return {text: isRelease() ? "The game is running. Close it before changing a dump." : "The game is running. Close it to build again."};
-    const cur = navItems()[sel.setup], g = gameOf(cur?.dataset.game) || S.games.find(x => x.dump.status !== "verified") || S.games[0], d = g.dump;
+    const cur = navItems()[sel.setup], g = gameOf(cur?.dataset.game) || S.games.find(x => x.dump.status !== "verified" && (x.built || !isRelease())) || S.games[0], d = g.dump;
+    if (isRelease() && !g.built) return {text: `This release doesn't include ${g.title} yet.`};
     if (d.status === "missing") return {text: `Choose the ${g.title} PS3 dump folder or EBOOT, then check it.`};
     if (d.status !== "verified") return {text: d.message || `The ${g.title} dump can't be used.`, bad: true};
-    if (isRelease()) return {text: b.exists && g.built ? `The ${g.title} dump checks out. Return to the main menu to play.` : `Missing ${g.binary} in this release folder.`, bad: !(b.exists && g.built)};
+    if (isRelease()) return {text: `The ${g.title} dump checks out. Return to the main menu to play.`};
     return {text: b.exists && g.built ? `The ${g.title} dump checks out and ${g.binary} is built.`
       : ph === "partial" || ph === "stopped" ? "The dump checks out. Resume the build from the last finished step."
       : "The dump checks out. Start the build to lift and compile the native port."};
@@ -753,6 +753,7 @@ function renderTitle() {
     const running = S.running_game === g.id;
     const statusText = running ? "Running"
       : g.ready ? "Ready"
+      : rel && !g.built ? "Not Included"
       : g.dump.status === "missing" ? "Not Set"
       : g.dump.status !== "verified" ? (DUMP_WORD[g.dump.status] || "Check Dump")
       : !g.built ? "Build Needed"

@@ -27,6 +27,7 @@ namespace {
 
 constexpr int kExitInvalidGame = 65;
 constexpr int kExitMissingGame = 66;
+constexpr int kExitUnsupportedCpu = 67;
 
 struct GameEntry {
     const char* id;
@@ -200,6 +201,32 @@ bool is_valid_ppc64_elf(const fs::path& elf_path)
            hdr[4] == 2 && hdr[5] == 2 && hdr[18] == 0x00 && hdr[19] == 0x15;
 }
 
+// Opens the Affogato Launcher beside this program (a release) or in the source
+// tree. Returns only when there is none, or on Windows after it closed.
+int open_affogato(const fs::path& exe_dir, const fs::path& self, const fs::path& data_dir)
+{
+    std::vector<std::string> args;
+    const fs::path packaged = exe_dir / "affogato" / binary_name("affogato");
+    const fs::path source = exe_dir.parent_path() / "launcher" / "affogato.py";
+    if (fs::exists(packaged)) args = { packaged.string(), "--release" };
+#ifndef _WIN32
+    else if (fs::exists(source)) args = { "python3", source.string() };
+#endif
+    else return -1;
+    for (const std::string& a : { std::string("--exe"), self.string(), std::string("--data"), data_dir.string() })
+        args.push_back(a);
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+#ifdef _WIN32
+    return static_cast<int>(_spawnv(_P_WAIT, argv[0], argv.data()));
+#else
+    execvp(argv[0], argv.data());
+    std::perror("venide: could not start the Affogato Launcher");
+    return -1;
+#endif
+}
+
 void print_list_games(const fs::path& exe_dir)
 {
     for (const auto& g : kGames) {
@@ -233,11 +260,6 @@ int main(int argc, char** argv)
     fs::path self_path = fs::weakly_canonical(fs::path(argv[0]), ec);
     fs::path exe_dir = self_path.has_parent_path() ? self_path.parent_path() : fs::current_path();
 
-    if (argc < 2) {
-        print_usage(argv[0], exe_dir);
-        return 2;
-    }
-
     std::string game_id;
     std::string data_dir_arg;
     std::string vfs_arg;
@@ -245,6 +267,7 @@ int main(int argc, char** argv)
     std::string eboot_arg;
     std::string res_scale_arg;
     std::vector<std::string> extra_args;
+    bool no_launcher = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -266,7 +289,7 @@ int main(int argc, char** argv)
             print_list_games(exe_dir);
             return 0;
         } else if (arg == "--no-launcher") {
-            continue;
+            no_launcher = true;
         } else if (arg == "--title" || arg == "--game") {
             game_id = next_val(arg.c_str());
         } else if (arg.rfind("--title=", 0) == 0) {
@@ -303,6 +326,10 @@ int main(int argc, char** argv)
     }
 
     fs::path data_dir = data_dir_arg.empty() ? default_data_dir(exe_dir) : fs::path(data_dir_arg);
+    if (game_id.empty() && !no_launcher) {
+        const int rc = open_affogato(exe_dir, exe_dir / self_path.filename(), fs::absolute(data_dir));
+        if (rc >= 0) return rc;
+    }
     auto settings = load_ini(data_dir / "pc_settings.ini");
 
     if (game_id.empty()) {
@@ -312,7 +339,8 @@ int main(int argc, char** argv)
 
     const GameEntry* game = find_game(game_id.c_str());
     if (!game) {
-        std::fprintf(stderr, "venide: unknown game '%s' (expected 'acv' or 'acvd')\n", game_id.c_str());
+        if (game_id.empty()) print_usage(argv[0], exe_dir);
+        else std::fprintf(stderr, "venide: unknown game '%s' (expected 'acv' or 'acvd')\n", game_id.c_str());
         return 2;
     }
 
@@ -324,6 +352,19 @@ int main(int argc, char** argv)
             game->binary_stem, target_bin.string().c_str(), game->id);
         return 1;
     }
+
+#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
+    // The game executables are built with AVX2 and FMA; without them they would die on SIGILL.
+    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma")) {
+        std::fprintf(stderr, "venide: this processor has no AVX2, which the game needs.\n");
+        return kExitUnsupportedCpu;
+    }
+    // A release also carries an AVX-512 build (cmake/VenideGame.cmake's flags for it).
+    const fs::path avx512_bin = exe_dir / binary_name((std::string(game->binary_stem) + "-avx512").c_str());
+    if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw") &&
+        __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vbmi") && fs::exists(avx512_bin))
+        target_bin = avx512_bin;
+#endif
 
     // Resolve EBOOT.elf path (explicit --eboot / positional arg -> repo games/<id>/extracted/EBOOT.elf)
     fs::path elf_path;
