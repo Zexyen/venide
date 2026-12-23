@@ -473,6 +473,8 @@ int main(int argc, char** argv)
     venide_set_default_env("PS3RECOMP_SPU_NOOP_COMMIT",           "1");
     venide_set_default_env("PS3RECOMP_SPU_LIVE_STATS",            "0");
     venide_set_default_env("PS3RECOMP_SPURS_WORKER_WAKE",         "1");
+    /* Its jobs report through event flags; the queues wait for the graphics SPUs */
+    venide_set_default_env("PS3RECOMP_SPURS_JOB_EVENTS",          "0");
     venide_set_default_env("PS3RECOMP_PPU_RESV_OPEN_COUNT",       "1");
     venide_set_default_env("PS3RECOMP_USLEEP_SPIN_US",            "64");
     venide_set_default_env("PS3RECOMP_GCM_FLIP_PACING",           "adaptive");

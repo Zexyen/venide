@@ -301,6 +301,39 @@ Verdict Day as well:
     `location == 1` surface, zero-cost when none are dirty) restores full
     metallic/painted AC part textures on the player Armored Core.
 
+### Prologue Fixes After Release v0.1.0
+
+1. **Scan Mode drew flat orange (`engine/libs/video/cellGcmSys.c`)**: the FIFO
+   walker also passed the 2D engines' words (surface, inline transfer, scaled
+   blit) to the 3D draw engine, which does not see the subchannel. A scaled
+   blit's `OUT_SIZE` (`0x314`) became the blend factor, and unknown factors
+   count as `ONE`, so the scan wave's tint replaced the scene. Only words for
+   the 3D object (`0x31337000`) reach the draw engine now.
+2. **Movies (`port/common/venide_movie.cpp`)**: `cellSail` played the
+   lifecycle but never delivered a picture. The clips are MPEG-2 in PAMF; they
+   are now demuxed here and decoded by FFmpeg's `mpeg2video`, loaded at run time.
+   Releases bring `libavcodec` and `libavutil` built with that decoder alone.
+   Without FFmpeg the movies stay black, as before.
+3. **Stutter while shooting in releases (`engine/runtime/spu/spu_interp.c`)**:
+   releases leave out the lifted `flashMP3.pic`, so FMOD's MP3 decoder is
+   interpreted, and the mixer missed its deadline when effects joined the music.
+   The interpreter now runs straight-line code from decoded instructions and is
+   compiled with the SPU vector flags. On the street, one 7 s recording went from
+   101 drop-outs (v0.1.0, on a loaded machine) to none, shooting included.
+4. **Crash at the end of the tutorial (`engine/runtime/spu/spurs_job.c`)**: a
+   thread's SPURS job context stayed registered for reservations after the
+   thread ended. The tutorial's end starts 21 short-lived job chains, and once
+   their threads were gone a guest store walked freed memory.
+   `spurs_job_thread_end()` releases the context.
+5. **Jobs that were skipped (`scripts/lift_spu_jobs.py`, `cellSpurs.c`)**: jobs
+   without the `JOBCRT` tag are lifted too, and job chains run the `JOBLIST`
+   command. `PS3RECOMP_SPURS_JOB_EVENTS=0` stops completion events that a real
+   job sends itself. The lifted sources are not in git: run
+   `build_venide.py lift --spu` again before a release.
+
+Known: a job chain that is shut down while waiting on its guard keeps its thread
+for up to 20 s (`chain gives up` in the log).
+
 ---
 
 ## ACV Audio Bring-Up & Performance Optimization
