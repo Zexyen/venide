@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         wget gnupg ca-certificates lsb-release software-properties-common \
     && wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh && bash /tmp/llvm.sh 23 \
     && apt-get install -y --no-install-recommends \
-        g++-12 libstdc++-12-dev cmake ninja-build ccache python3 python3-pip pkg-config binutils file desktop-file-utils xz-utils unzip \
+        g++-12 libstdc++-12-dev cmake make ninja-build ccache python3 python3-pip pkg-config binutils file desktop-file-utils xz-utils unzip \
         libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
         libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev \
         libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libvulkan-dev \
@@ -80,3 +80,24 @@ RUN set -e; cd /tmp; \
     cp /opt/llvm-mingw/x86_64-w64-mingw32/share/mingw32/COPYING.winpthreads.txt /opt/windows/licences/winpthreads.txt; \
     rm -rf /tmp/*
 ENV PATH=$PATH:/opt/llvm-mingw/bin
+# The games' movies are MPEG-2. FFmpeg's decoder for it alone, unmodified and as the two
+# separate libraries the LGPL asks for: a player can put their own beside the game.
+# No nasm: the C code decodes 720p many times faster than it is shown.
+RUN set -e; cd /tmp; \
+    wget -qO ffmpeg.txz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz; \
+    echo "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433  ffmpeg.txz" | sha256sum -c -; \
+    tar xJf ffmpeg.txz; \
+    OPTIONS="--disable-everything --enable-decoder=mpeg2video --enable-shared --disable-static \
+        --disable-autodetect --disable-programs --disable-doc --disable-network --disable-debug --disable-x86asm \
+        --disable-avdevice --disable-avfilter --disable-avformat --disable-swscale --disable-swresample"; \
+    mkdir linux windows; \
+    (cd linux; ../ffmpeg-9.1/configure --prefix=/opt/deps --cc=clang-23 \
+        --extra-cflags=-ffile-prefix-map=/tmp/= $OPTIONS; make -j$(nproc); make install); \
+    (cd windows; ../ffmpeg-9.1/configure --prefix=/opt/windows/deps --enable-cross-compile \
+        --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- --cc=x86_64-w64-mingw32-clang --host-cc=clang-23 \
+        --extra-cflags=-ffile-prefix-map=/tmp/= --extra-ldflags=-static $OPTIONS; make -j$(nproc); make install); \
+    for to in /opt/licences /opt/windows/licences; do \
+        { printf 'libavcodec and libavutil, unmodified, from https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz\nconfigure %s\n\n' "$OPTIONS"; \
+          cat ffmpeg-9.1/COPYING.LGPLv2.1; } > $to/FFmpeg.txt; \
+    done; \
+    rm -rf /tmp/*

@@ -87,7 +87,10 @@ function(venide_add_game_target)
         if(SPU_LIFTED)
             list(LENGTH SPU_LIFTED SPU_IMAGE_COUNT)
             message(STATUS "${VG_TARGET}: ${SPU_IMAGE_COUNT} lifted SPU image(s)")
+            # (the interpreter takes the place of the runtime library's: it runs FMOD's MP3
+            # decoder where flashMP3 is left out, too slow without the vector flags below)
             list(APPEND SPU_SOURCES ${SPU_LIFTED}
+                 "${PS3RECOMP_DIR}/runtime/spu/spu_interp.c"
                  "${PS3RECOMP_DIR}/runtime/spu/spu_dispatch_mt.c")
             foreach(gen IN ITEMS "${SPU_WORKLOADS}" "${SPU_DIR}/jobmods_register.c" "${SPU_DIR}/taskset_policy_bytes.c")
                 if(EXISTS "${gen}")
@@ -108,6 +111,7 @@ function(venide_add_game_target)
         "${CMAKE_SOURCE_DIR}/port/common/venide_runner.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_hle.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_input.cpp"
+        "${CMAKE_SOURCE_DIR}/port/common/venide_movie.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/port_extension.cpp"
         ${VG_HOOK_SOURCES}
         ${VG_PLATFORM_SOURCES}
@@ -166,6 +170,7 @@ function(venide_add_game_target)
         "${PS3RECOMP_DIR}/runtime/memory"
         "${PS3RECOMP_DIR}/runtime/syscalls"
         "${PS3RECOMP_DIR}/runtime/platform"
+        "${PS3RECOMP_DIR}/libs/codec"
         "${PS3RECOMP_DIR}/libs/video"
         "${PS3RECOMP_DIR}/libs/font"
     )
