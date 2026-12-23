@@ -6,6 +6,8 @@
  */
 #include "venide_hle.h"
 #include "venide_input.h"
+#include "venide_movie.h"
+#include "vdec_ffmpeg.h"
 
 #define PPU_NO_INLINE_LOADS
 #include "ppu_recomp.h"
@@ -47,6 +49,7 @@ int32_t cellSaveDataAutoLoad2(uint32_t version, const char* dirName, uint32_t er
                               uint32_t container, void* userdata);
 extern int32_t g_cellSaveData_last_stat_cb_result;
 int32_t cellPadGetData(uint32_t port_no, void* data);
+int cellfs_translate_path(const char* ps3_path, char* host_buf, size_t buf_size);
 int32_t cellKbGetData(uint32_t port_no, void* data);
 void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);
 int  spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
@@ -574,6 +577,19 @@ struct VenideSailPlayer {
     int32_t  repeat_mode;
     int32_t  state;
     uint32_t desc_handle;
+    /* The pictures the title takes with GraphicsAdapterGetFrame. */
+    uint32_t     adapter_ea;
+    VenideMovie* movie;
+    VenideMoviePicture picture;
+    uint64_t     due;              /* when `picture` is shown, 90 kHz since the start */
+    bool         taken;            /* the title has it */
+    uint32_t     session;          /* the title asks for the format when it changes */
+    uint32_t     buffers[4];       /* its own memory, from the adapter's pAlloc */
+    uint32_t     buffer_count;
+    uint32_t     shown;            /* pictures handed over since Start */
+    std::chrono::steady_clock::time_point start;
+    bool         paused;
+    std::chrono::steady_clock::time_point paused_at;
 };
 
 struct VenideSailDesc {
@@ -587,6 +603,13 @@ static constexpr int kVenideSailMaxPlayers = 8;
 static constexpr int kVenideSailMaxDescs   = 16;
 static VenideSailPlayer g_sail_players[kVenideSailMaxPlayers] = {};
 static VenideSailDesc   g_sail_descs[kVenideSailMaxDescs]     = {};
+static std::mutex       g_sail_movie_mtx;   /* the movie fields: GetFrame has its own thread */
+static uint32_t         g_sail_session = 0;
+
+/* cellSailGraphicsAdapterInitialize's callbacks: the title owns the picture memory. */
+struct VenideSailAdapter { uint32_t self_ea, alloc_opd, free_opd, arg_ea; };
+static VenideSailAdapter g_sail_adapters[kVenideSailMaxPlayers] = {};
+static constexpr uint32_t kSailAdapterFrames = 0x40u;  /* room in its 256 opaque bytes for u32[4] */
 
 static constexpr uint32_t kSailEvCallCompleted     = 2u;
 static constexpr uint32_t kSailEvStateChanged      = 3u;
@@ -646,6 +669,64 @@ static void venide_sail_call(int slot, uint32_t call, uint32_t via,
     venide_sail_notify(slot, kSailEvStateChanged, 0, to, 0);
 }
 
+static VenideSailAdapter* venide_sail_adapter(uint32_t self_ea)
+{
+    for (VenideSailAdapter& a : g_sail_adapters)
+        if (a.self_ea == self_ea) return &a;
+    return nullptr;
+}
+
+static void venide_sail_close_movie(int slot)
+{
+    VenideSailPlayer& p = g_sail_players[slot];
+    uint32_t count = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_sail_movie_mtx);
+        venide_movie_close(p.movie);
+        p.movie = nullptr;
+        std::swap(count, p.buffer_count);
+    }
+    VenideSailAdapter* a = venide_sail_adapter(p.adapter_ea);
+    if (!count || !a) return;
+    for (uint32_t i = 0; i < count; i++) vm_write32(a->self_ea + kSailAdapterFrames + i * 4u, p.buffers[i]);
+    if (g_ps3_guest_caller) g_ps3_guest_caller(a->free_opd, a->arg_ea, count, a->self_ea + kSailAdapterFrames, 0, 0, 0, 0, 0);
+}
+
+/* Without a decoder the title gets no picture and drops the movie by itself. */
+static void venide_sail_open_movie(int slot)
+{
+    VenideSailPlayer& p = g_sail_players[slot];
+    const uint32_t desc = p.desc_handle - 0x100u;
+    VenideSailAdapter* a = p.adapter_ea ? venide_sail_adapter(p.adapter_ea) : nullptr;
+    if (desc >= (uint32_t)kVenideSailMaxDescs || !a) return;
+    const char* uri = g_sail_descs[desc].uri;
+    if (!std::strncmp(uri, "x-cell-fs://", 12)) uri += 12;
+    char path[1024];
+    if (cellfs_translate_path(uri, path, sizeof path) != 0) return;
+    VenideMovie* movie = venide_movie_open(path);
+    VenideMoviePicture picture{};
+    if (!movie || !venide_movie_next(movie, &picture)) {
+        std::printf("[venide/sail] no pictures from %s\n", uri);
+        venide_movie_close(movie);
+        return;
+    }
+    const uint32_t frames = a->self_ea + kSailAdapterFrames;
+    for (uint32_t i = 0; i < 4u; i++) vm_write32(frames + i * 4u, 0);
+    if (g_ps3_guest_caller) g_ps3_guest_caller(a->alloc_opd, a->arg_ea, picture.width * picture.height * 4u, 4, frames, 0, 0, 0, 0);
+    std::lock_guard<std::mutex> lk(g_sail_movie_mtx);
+    p.buffer_count = 0;
+    for (uint32_t i = 0; i < 4u; i++)
+        if (uint32_t ea = vm_read32(frames + i * 4u)) p.buffers[p.buffer_count++] = ea;
+    p.movie   = movie;
+    p.picture = picture;
+    p.session = ++g_sail_session;
+    p.shown   = 0;
+    p.due     = 0;
+    p.taken   = false;
+    p.paused  = false;
+    p.start   = std::chrono::steady_clock::now();
+}
+
 static void hle_venide_cellSailPlayerInitialize2(ppu_context* ctx)
 {
     uint32_t self_ea = (uint32_t)ctx->gpr[3];
@@ -660,7 +741,12 @@ static void hle_venide_cellSailPlayerInitialize2(ppu_context* ctx)
         }
     }
     if (slot >= 0) {
-        g_sail_players[slot] = { true, self_ea, cb_ea, arg_ea, 0, 0, 0 };
+        venide_sail_close_movie(slot);
+        g_sail_players[slot] = {};
+        g_sail_players[slot].in_use      = true;
+        g_sail_players[slot].self_ea     = self_ea;
+        g_sail_players[slot].callback_ea = cb_ea;
+        g_sail_players[slot].arg_ea      = arg_ea;
     }
     std::printf("[venide/sail] PlayerInitialize2(self=0x%08X cb=0x%08X arg=0x%08X)\n",
                 self_ea, cb_ea, arg_ea);
@@ -735,7 +821,10 @@ static void hle_venide_cellSailDescriptorGetStreamType(ppu_context* ctx)
 static void hle_venide_cellSailPlayerFinalize(ppu_context* ctx)
 {
     int slot = venide_sail_find((uint32_t)ctx->gpr[3]);
-    if (slot >= 0) g_sail_players[slot].in_use = false;
+    if (slot >= 0) {
+        venide_sail_close_movie(slot);
+        g_sail_players[slot].in_use = false;
+    }
     ctx->gpr[3] = 0;
 }
 
@@ -791,6 +880,7 @@ static void hle_venide_cellSailPlayerCloseStream(ppu_context* ctx)
     uint64_t uparam  = ctx->gpr[4];
     int slot = venide_sail_find(self_ea);
     if (slot < 0) { ctx->gpr[3] = (uint64_t)(int64_t)(int32_t)0x80610701u; return; }
+    venide_sail_close_movie(slot);
     venide_sail_notify(slot, kSailEvStateChanged, 0, kSailStCloseTrans, 0);
     venide_sail_notify(slot, kSailEvStreamClosed, 0, g_sail_players[slot].desc_handle, 0);
     venide_sail_notify(slot, kSailEvCallCompleted, kSailCallCloseStream, 0, uparam);
@@ -830,6 +920,8 @@ static void hle_venide_cellSailPlayerStart(ppu_context* ctx)
     int slot = venide_sail_find(self_ea);
     if (slot < 0) { ctx->gpr[3] = (uint64_t)(int64_t)(int32_t)0x80610701u; return; }
     std::printf("[venide/sail] PlayerStart(self=0x%08X)\n", self_ea);
+    venide_sail_close_movie(slot);
+    venide_sail_open_movie(slot);
     venide_sail_notify(slot, kSailEvStateChanged, 0, kSailStStartTrans, 0);
     venide_sail_notify(slot, kSailEvCallCompleted, kSailCallStart, 0, uparam);
     g_sail_players[slot].state = (int32_t)kSailStRunning;
@@ -889,10 +981,122 @@ static void hle_venide_cellSailFutureGet(ppu_context* ctx)
     ctx->gpr[3] = 0;
 }
 
-static void hle_venide_cellSailAdapterGetFrame(ppu_context* ctx)
+static void hle_venide_cellSailPlayerSetGraphicsAdapter(ppu_context* ctx)
 {
-    /* CELL_SAIL_SYNC_UNDERFLOW (1): no decoded video/audio frame ready yet. */
+    int slot = venide_sail_find((uint32_t)ctx->gpr[3]);
+    if (slot >= 0) g_sail_players[slot].adapter_ea = (uint32_t)ctx->gpr[5];
+    ctx->gpr[3] = 0;
+}
+
+static void hle_venide_cellSailPlayerSetPaused(ppu_context* ctx)
+{
+    int slot = venide_sail_find((uint32_t)ctx->gpr[3]);
+    const bool paused = (ctx->gpr[4] & 0xFFu) != 0;
+    if (slot >= 0) {
+        std::lock_guard<std::mutex> lk(g_sail_movie_mtx);
+        VenideSailPlayer& p = g_sail_players[slot];
+        const auto now = std::chrono::steady_clock::now();
+        if (paused && !p.paused) p.paused_at = now;
+        if (!paused && p.paused) p.start += now - p.paused_at;
+        p.paused = paused;
+    }
+    ctx->gpr[3] = 0;
+}
+
+static void hle_venide_cellSailGraphicsAdapterInitialize(ppu_context* ctx)
+{
+    const uint32_t self_ea = (uint32_t)ctx->gpr[3];
+    const uint32_t funcs   = (uint32_t)ctx->gpr[4];
+    if (!self_ea || !funcs) { ctx->gpr[3] = (uint64_t)(int64_t)(int32_t)0x80610701u; return; }
+    std::memset(vm_base + self_ea, 0, 0x100);
+    VenideSailAdapter* a = venide_sail_adapter(self_ea);
+    if (!a) a = venide_sail_adapter(0);
+    /* CellSailGraphicsAdapterFuncs: pMakeup, pCleanup, pFormatChanged, pAlloc, pFree */
+    if (a) *a = { self_ea, vm_read32(funcs + 12u), vm_read32(funcs + 16u), (uint32_t)ctx->gpr[5] };
+    ctx->gpr[3] = 0;
+}
+
+static int venide_sail_find_adapter(uint32_t adapter_ea)
+{
+    for (int i = 0; i < kVenideSailMaxPlayers; i++)
+        if (g_sail_players[i].in_use && g_sail_players[i].adapter_ea == adapter_ea) return i;
+    return -1;
+}
+
+static void hle_venide_cellSailGraphicsAdapterFinalize(ppu_context* ctx)
+{
+    const uint32_t self_ea = (uint32_t)ctx->gpr[3];
+    int slot = venide_sail_find_adapter(self_ea);
+    if (slot >= 0) {
+        venide_sail_close_movie(slot);
+        g_sail_players[slot].adapter_ea = 0;
+    }
+    if (VenideSailAdapter* a = self_ea ? venide_sail_adapter(self_ea) : nullptr) *a = {};
+    ctx->gpr[3] = 0;
+}
+
+static void hle_venide_cellSailSoundAdapterGetFrame(ppu_context* ctx)
+{
+    /* CELL_SAIL_SYNC_UNDERFLOW (1): no decoded audio ready. */
     ctx->gpr[3] = 1;
+}
+
+/* cellSailGraphicsAdapterGetFrame(adapter, CellSailGraphicsFrameInfo* { u32 pBuffer,
+ * sessionId, tag; s32 status; u64 pts }): the newest picture that is due, if the title
+ * has not had it, else UNDERFLOW (1) and it keeps the one it has. */
+static void hle_venide_cellSailGraphicsAdapterGetFrame(ppu_context* ctx)
+{
+    const uint32_t info = (uint32_t)ctx->gpr[4];
+    const int slot = venide_sail_find_adapter((uint32_t)ctx->gpr[3]);
+    ctx->gpr[3] = 1;
+    if (slot < 0 || !info) return;
+    VenideSailPlayer& p = g_sail_players[slot];
+    bool ended = false;
+    {
+        std::lock_guard<std::mutex> lk(g_sail_movie_mtx);
+        if (!p.movie || !p.buffer_count || p.paused || p.state != (int32_t)kSailStRunning) return;
+        using ticks90k = std::chrono::duration<uint64_t, std::ratio<1, 90000>>;
+        const auto now = std::chrono::steady_clock::now();
+        uint64_t t = std::chrono::duration_cast<ticks90k>(now - p.start).count();
+        /* After a stall carry on from here: decoding what was missed would stall again. */
+        const uint64_t next_due = p.due + p.picture.ticks;
+        if (t > next_due + 90000u / 4u) {
+            p.start += std::chrono::duration_cast<std::chrono::steady_clock::duration>(ticks90k(t - next_due));
+            t = next_due;
+        }
+        while (t >= p.due + p.picture.ticks) {
+            VenideMoviePicture picture;
+            if (!venide_movie_next(p.movie, &picture)) {
+                if (p.repeat_mode) {
+                    venide_movie_rewind(p.movie);
+                    ended = !venide_movie_next(p.movie, &picture);
+                } else {
+                    ended = true;
+                }
+            }
+            if (ended) break;
+            p.due    += p.picture.ticks;
+            p.picture = picture;
+            p.taken   = false;
+        }
+        if (!ended) {
+            if (p.taken) return;
+            const uint32_t buffer = p.buffers[p.shown % p.buffer_count];
+            vdec_store_picture(buffer, p.picture.yuv, p.picture.width, p.picture.height,
+                               1 /* RGBA32 */, 1 /* BT.709 */, 255);
+            vm_write32(info + 0u, buffer);
+            vm_write32(info + 4u, p.session);
+            vm_write32(info + 8u, ++p.shown);
+            vm_write32(info + 12u, 0);
+            vm_write64(info + 16u, p.due);
+            p.taken = true;
+            ctx->gpr[3] = 0;
+            return;
+        }
+        p.state = (int32_t)kSailStOpened;
+    }
+    venide_sail_notify(slot, kSailEvStateChanged, 0, kSailStStopTrans, 0);
+    venide_sail_notify(slot, kSailEvStateChanged, 0, kSailStOpened, 0);
 }
 
 static void hle_venide_cellSailGraphicsAdapterGetFormat(ppu_context* ctx)
@@ -900,12 +1104,21 @@ static void hle_venide_cellSailGraphicsAdapterGetFormat(ppu_context* ctx)
     uint32_t fmt_ea = (uint32_t)ctx->gpr[4];
     if (fmt_ea) {
         /* CellSailVideoFormat: coding=0, scan=0, bitsPerColor=8, frameRate=0,
-         * width=1280, height=720, pitch=5120, alpha=0 */
+         * width, height, pitch, alpha=0 */
         std::memset(vm_base + fmt_ea, 0, 32);
+        uint32_t w = 1280u, h = 720u;
+        const int slot = venide_sail_find_adapter((uint32_t)ctx->gpr[3]);
+        if (slot >= 0) {
+            std::lock_guard<std::mutex> lk(g_sail_movie_mtx);
+            if (g_sail_players[slot].movie) {
+                w = g_sail_players[slot].picture.width;
+                h = g_sail_players[slot].picture.height;
+            }
+        }
         vm_write8(fmt_ea + 0u, 2u); /* ARGB */
-        vm_write16(fmt_ea + 4u, 1280u);
-        vm_write16(fmt_ea + 6u, 720u);
-        vm_write32(fmt_ea + 8u, 1280u * 4u);
+        vm_write16(fmt_ea + 4u, (uint16_t)w);
+        vm_write16(fmt_ea + 6u, (uint16_t)h);
+        vm_write32(fmt_ea + 8u, w * 4u);
     }
     ctx->gpr[3] = 0;
 }
@@ -1983,19 +2196,20 @@ extern "C" void venide_hle_register_common(void)
     ps3_hle_register_ctx(0xFC5BAF8Au, "cellSailPlayerSetRepeatMode",         hle_venide_cellSailPlayerSetRepeatMode);
     ps3_hle_register_ctx(0x5F7C7A6Fu, "cellSailPlayerSetParameter",          hle_venide_cellSailOk);
     ps3_hle_register_ctx(0x1139A206u, "cellSailPlayerSetSoundAdapter",       hle_venide_cellSailOk);
-    ps3_hle_register_ctx(0x18BCD21Bu, "cellSailPlayerSetGraphicsAdapter",    hle_venide_cellSailOk);
-    ps3_hle_register_ctx(0xD1D55A90u, "cellSailPlayerSetPaused",             hle_venide_cellSailOk);
+    ps3_hle_register_ctx(0x18BCD21Bu, "cellSailPlayerSetGraphicsAdapter",    hle_venide_cellSailPlayerSetGraphicsAdapter);
+    ps3_hle_register_ctx(0xD1D55A90u, "cellSailPlayerSetPaused",             hle_venide_cellSailPlayerSetPaused);
+    ps3_hle_register_ctx(0x1C983864u, "cellSailGraphicsAdapterInitialize",   hle_venide_cellSailGraphicsAdapterInitialize);
     ps3_hle_register_ctx(0x69793952u, "cellSailPlayerUnsubscribeEvent",      hle_venide_cellSailOk);
     ps3_hle_register_ctx(0x4CC54F8Eu, "cellSailFutureInitialize",            hle_venide_cellSailFutureInitialize);
     ps3_hle_register_ctx(0x9553AF65u, "cellSailFutureFinalize",              hle_venide_cellSailOk);
     ps3_hle_register_ctx(0xA37FED15u, "cellSailFutureSet",                   hle_venide_cellSailFutureSet);
     ps3_hle_register_ctx(0x3A2D806Cu, "cellSailFutureGet",                   hle_venide_cellSailFutureGet);
-    ps3_hle_register_ctx(0x0247C69Eu, "cellSailGraphicsAdapterGetFrame",     hle_venide_cellSailAdapterGetFrame);
+    ps3_hle_register_ctx(0x0247C69Eu, "cellSailGraphicsAdapterGetFrame",     hle_venide_cellSailGraphicsAdapterGetFrame);
     ps3_hle_register_ctx(0x44A20E79u, "cellSailGraphicsAdapterUpdateAvSync", hle_venide_cellSailOk);
     ps3_hle_register_ctx(0xFFD58AA4u, "cellSailGraphicsAdapterGetFormat",    hle_venide_cellSailGraphicsAdapterGetFormat);
     ps3_hle_register_ctx(0x1872331Bu, "cellSailGraphicsAdapterPtsToTimePosition", hle_venide_cellSailOk);
-    ps3_hle_register_ctx(0x76488BB1u, "cellSailGraphicsAdapterFinalize",     hle_venide_cellSailOk);
-    ps3_hle_register_ctx(0x7EB8D6B5u, "cellSailSoundAdapterGetFrame",        hle_venide_cellSailAdapterGetFrame);
+    ps3_hle_register_ctx(0x76488BB1u, "cellSailGraphicsAdapterFinalize",     hle_venide_cellSailGraphicsAdapterFinalize);
+    ps3_hle_register_ctx(0x7EB8D6B5u, "cellSailSoundAdapterGetFrame",        hle_venide_cellSailSoundAdapterGetFrame);
     ps3_hle_register_ctx(0xEEC22809u, "cellSailSoundAdapterUpdateAvSync",    hle_venide_cellSailOk);
     ps3_hle_register_ctx(0xF25F197Du, "cellSailSoundAdapterGetFormat",       hle_venide_cellSailOk);
     ps3_hle_register_ctx(0xD1462438u, "cellSailSoundAdapterFinalize",        hle_venide_cellSailOk);

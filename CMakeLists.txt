@@ -34,6 +34,14 @@ if(WIN32)
     option(PS3RECOMP_RSX_VULKAN "Build the Vulkan RSX backend" ON)
 endif()
 
+# The games' movies are MPEG-2, decoded by FFmpeg (loaded at run time).
+find_path(PS3RECOMP_FFMPEG_INCLUDE_DIR libavcodec/avcodec.h)
+if(PS3RECOMP_FFMPEG_INCLUDE_DIR)
+    option(PS3RECOMP_FFMPEG_RUNTIME "Decode media through FFmpeg loaded at run time" ON)
+else()
+    message(STATUS "No FFmpeg headers: the in-game movies will not play")
+endif()
+
 # Build the ps3recomp runtime once and link it into each enabled game target.
 add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk"
                  EXCLUDE_FROM_ALL)

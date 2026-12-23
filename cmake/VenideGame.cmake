@@ -111,6 +111,7 @@ function(venide_add_game_target)
         "${CMAKE_SOURCE_DIR}/port/common/venide_runner.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_hle.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/venide_input.cpp"
+        "${CMAKE_SOURCE_DIR}/port/common/venide_movie.cpp"
         "${CMAKE_SOURCE_DIR}/port/common/port_extension.cpp"
         ${VG_HOOK_SOURCES}
         ${VG_PLATFORM_SOURCES}
@@ -169,6 +170,7 @@ function(venide_add_game_target)
         "${PS3RECOMP_DIR}/runtime/memory"
         "${PS3RECOMP_DIR}/runtime/syscalls"
         "${PS3RECOMP_DIR}/runtime/platform"
+        "${PS3RECOMP_DIR}/libs/codec"
         "${PS3RECOMP_DIR}/libs/video"
         "${PS3RECOMP_DIR}/libs/font"
     )
