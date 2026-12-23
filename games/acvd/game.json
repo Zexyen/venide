@@ -4,7 +4,7 @@
   "title": "Armored Core: Verdict Day",
   "title_id": "BLUS31194",
   "np_comm_id": "NPWR04749_00",
-  "version": "0.1.0",
+  "version": "0.2-beta1",
   "target_build": "update_102",
   "builds": {
     "disc_100": {

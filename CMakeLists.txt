@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(venide
-    VERSION 0.1.0
+    VERSION 0.2.0
     LANGUAGES C CXX
     DESCRIPTION "Venide -- Native PC static recompilation of Armored Core V & Verdict Day"
 )
