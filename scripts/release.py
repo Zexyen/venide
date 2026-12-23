@@ -157,7 +157,7 @@ def write_docs(doc: Path, version: str) -> None:
     (doc / "THIRD-PARTY-NOTICES.txt").write_text(notices(), encoding="utf-8")
 
 
-LAUNCHER_DATA = ("assets/icon.png", "assets/venide-patch.png", "games/acv/game.json", "games/acvd/game.json")
+LAUNCHER_DATA = ("assets/icon.png", "assets/icon.ico", "assets/venide-mark.svg", "games/acv/game.json", "games/acvd/game.json")
 
 
 def stage_windows(folder: Path, version: str) -> None:

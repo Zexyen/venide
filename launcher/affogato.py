@@ -1610,19 +1610,16 @@ def make_server(launcher: Launcher, port: int = 0) -> http.server.ThreadingHTTPS
     server.token = secrets.token_urlsafe(24)
     server.exit = threading.Event()
     index = (os.path.join(launcher.ui, "index.html"), "text/html; charset=utf-8")
-    patch = _first_existing(
-        (os.path.join(launcher.repo, "docs", "brand", "patch", "venide-patch-512.png"), "image/png"),
-        (os.path.join(launcher.repo, "assets", "venide-patch.png"), "image/png"),
-    )
+    mark = (os.path.join(launcher.repo, "assets", "venide-mark.svg"), "image/svg+xml")
     icon = _first_existing(
+        (os.path.join(launcher.repo, "assets", "icon.ico"), "image/x-icon"),  # has the small drawing for 16/32 px
         (os.path.join(launcher.repo, "assets", "icon.png"), "image/png"),
         (os.path.join(launcher.repo, "assets", "icon.svg"), "image/svg+xml"),
-        (os.path.join(launcher.repo, "assets", "venide-patch.png"), "image/png"),
     )
     server.static = {
         "/": index,
         "/index.html": index,
-        "/patch.png": patch,
+        "/mark.svg": mark,
         "/icon": icon,
         "/icon.png": icon,
     }
