@@ -79,8 +79,8 @@ def make_launcher(root: str, **kw) -> affogato.Launcher:
     os.makedirs(os.path.join(root, "assets"), exist_ok=True)
     with open(os.path.join(root, "assets", "icon.svg"), "w") as h:
         h.write("<svg/>")
-    with open(os.path.join(root, "assets", "venide-patch.png"), "wb") as h:
-        h.write(b"\x89PNG\r\n\x1a\n")
+    with open(os.path.join(root, "assets", "venide-mark.svg"), "w") as h:
+        h.write("<svg/>")
     launcher = affogato.Launcher(
         repo=root,
         exe=os.path.join(root, "bin", affogato.EXE_NAME),
@@ -388,7 +388,7 @@ class ServerAndPipeline(unittest.TestCase):
         status, html = self.request("GET", "/", token=False)
         self.assertEqual(status, 200)
         self.assertIn(self.server.token.encode(), html)
-        self.assertEqual(self.request("GET", "/patch.png", token=False)[0], 200)
+        self.assertEqual(self.request("GET", "/mark.svg", token=False)[0], 200)
         self.assertEqual(self.request("GET", "/icon", token=False)[0], 200)
         self.assertEqual(self.request("GET", "/fonts/orbitron-700.woff2", token=False)[0], 200)
 
