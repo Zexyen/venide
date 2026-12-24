@@ -393,6 +393,23 @@ static void test_text_entry()
     venide_input_text_cancel();
     assert(venide_input_text_state() == VENIDE_TEXT_CANCELLED);
     assert(venide_input_text_end(out, 8) == 0);
+
+    /* The pad can spell; the title sees none of its buttons until all are released */
+    auto pad = [&](uint16_t btn) {
+        init_neutral_pad(ea, 8, btn & 0xFF, btn >> 8);
+        venide_input_merge_pad(ea, 8);
+        return rd_word(ea, kOffDigital1) | rd_word(ea, kOffDigital2);
+    };
+    pad(0);
+    assert(venide_input_text_begin(nullptr, nullptr, 5) == 1);
+    assert(pad(kPadCross) == 0 && venide_input_text_state() == VENIDE_TEXT_TYPING); /* still held from the menu */
+    for (uint16_t b : { kPadUp, kPadUp, kPadRight, kPadDown, kPadRight, kPadLeft }) { pad(0); assert(pad(b) == 0); }
+    pad(0);
+    assert(pad(kPadCross) == 0 && venide_input_text_state() == VENIDE_TEXT_OK);
+    assert(venide_input_text_end(out, 8) == 2 && out[0] == 'B' && out[1] == '.');
+    assert(pad(kPadCross) == 0);
+    pad(0);
+    assert(pad(kPadCross) != 0);
 #endif
 }
 

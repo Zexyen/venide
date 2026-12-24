@@ -27,9 +27,6 @@ void venide_input_attach_window(const char* base_title);
  * Applies pending mouse capture / relative-mode / text overlay changes on the window thread. */
 void venide_input_frame_tick(void);
 
-/* Returns non-zero if keyboard+mouse -> cellPad translation is enabled. */
-int venide_input_is_enabled(void);
-
 /* Merge keyboard + mouse button state into a freshly populated guest
  * CellPadData struct at guest effective address `data_ea` (called when
  * port_no == 0 and len > 0). Preserves physical controller input when a
@@ -53,8 +50,9 @@ int venide_input_consume_mouse_pitch(float* out_dpitch_rad);
 void venide_input_flush_kb(void);
 
 /* Native text entry, in place of the PS3 on-screen keyboard. The player types
- * on the host keyboard; Enter confirms, Esc cancels, a panel over the game
- * picture shows the prompt and the text. While one is up, keys reach neither cellPad nor cellKb. */
+ * on the host keyboard (Enter confirms, Esc cancels) or spells with the pad; a
+ * panel over the game picture shows the prompt and the text. While one is up,
+ * neither keys nor pad buttons reach the title. */
 enum { VENIDE_TEXT_IDLE = 0, VENIDE_TEXT_TYPING, VENIDE_TEXT_OK, VENIDE_TEXT_CANCELLED };
 
 /* Starts an entry. prompt/initial are NUL-terminated host-endian UTF-16 (may be

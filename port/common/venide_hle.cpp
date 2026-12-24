@@ -41,15 +41,14 @@ uint32_t cellGcm_control_guest_addr(void);
 void cellGcm_rsx_process_fifo(void);
 const char* cellGame_get_title_id(void);
 void cellGame_init_from_paramsfo(const char* sfo_path);
-int32_t cellSaveDataListLoad2(uint32_t version, void* setList, void* setBuf,
-                              void* funcList, void* funcStat, void* funcFile,
-                              uint32_t container, void* userdata);
 int32_t cellSaveDataAutoLoad2(uint32_t version, const char* dirName, uint32_t errDialog,
                               void* setBuf, void* funcStat, void* funcFile,
                               uint32_t container, void* userdata);
 extern int32_t g_cellSaveData_last_stat_cb_result;
 int32_t cellPadGetData(uint32_t port_no, void* data);
 int cellfs_translate_path(const char* ps3_path, char* host_buf, size_t buf_size);
+int edat_is_npd(const char* host_path);
+const char* edat_resolve(const char* host_path, char* buf, size_t cap);
 int32_t cellKbGetData(uint32_t port_no, void* data);
 void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);
 int  spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
@@ -73,6 +72,22 @@ static bool venide_path_exists(const char* path)
 {
     struct stat st;
     return path && *path && stat(path, &st) == 0;
+}
+
+/*
+ * ACV's DLC re-sorts the parts icon sheets (image/partsthumbnail) and ships the
+ * matching index tables as licensed EDATs. Without the licence the game reads
+ * the disc's tables, so it must read the disc's sheets too or every icon past
+ * the first DLC part is another part's.
+ */
+extern "C" int ps3_fs_hide_path(const char* guest)
+{
+    const char* sheets = std::strstr(guest, "/image/partsthumbnail/");
+    if (!sheets || std::strncmp(guest, "/dev_hdd0/", 10) != 0) return 0;
+    char table[1024], host[1024], dec[1040];
+    std::snprintf(table, sizeof table, "%.*s/param/thumbnailtexture.bin.edat", (int)(sheets - guest), guest);
+    return cellfs_translate_path(table, host, sizeof host) == 0 && edat_is_npd(host) &&
+           edat_resolve(host, dec, sizeof dec) == host;
 }
 
 static bool venide_has_patch(char* sfo_out, size_t sfo_cap)
@@ -308,35 +323,6 @@ static void hle_venide_cellGcmInitBody(ppu_context* ctx)
     }
 
     ctx->gpr[3] = 0; /* CELL_OK */
-}
-
-/*
- * cellSaveDataListLoad2 (NID 0x1DFBFDD6):
- *
- * When funcList sees dirNum==0 and writes cbResult.result =
- * CELL_SAVEDATA_CBRESULT_OK_LAST (1), real PS3 firmware finishes with CELL_OK.
- * ps3recomp's cellSaveDataListLoad2 omits the OK_LAST early return and falls
- * through to CELL_SAVEDATA_ERROR_NODATA (0x8002B40B), which Dantelion2's error
- * decoder treats as an unhandled fatal error and stalls on a black screen.
- */
-static void hle_venide_cellSaveDataListLoad2(ppu_context* ctx)
-{
-    int32_t rc = cellSaveDataListLoad2(
-        (uint32_t)ctx->gpr[3],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[4],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[5],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[6],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[7],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[8],
-        (uint32_t)ctx->gpr[9],
-        (void*)(uintptr_t)(uint32_t)ctx->gpr[10]);
-
-    constexpr int32_t kCellSaveDataErrNoData = (int32_t)0x8002B40Bu;
-    if (rc == kCellSaveDataErrNoData) {
-        std::printf("[venide/cellSaveData] ListLoad2 NODATA -> CELL_OK (OK_LAST)\n");
-        rc = 0;
-    }
-    ctx->gpr[3] = (uint64_t)(int64_t)rc;
 }
 
 /*
@@ -2126,7 +2112,7 @@ static void hle_venide_jq_port2_sync(ppu_context* ctx)
  *
  * Delegates physical gamepad polling, hotplug, rumble, and packet freshness
  * to ps3recomp's cellPadGetData(), then merges Venide's configurable KB+M
- * bindings and mouse-look right stick into port 0 when len > 0.
+ * bindings into port 0 when len > 0. A text entry takes the pad while it is up.
  * Also implements cellKbRead (0xFF0A21B7, the PS3 SDK entry point for reading
  * CellKbData) and flushes host USB HID key events into cellKb.
  * ------------------------------------------------------------------------- */
@@ -2135,11 +2121,8 @@ static void hle_venide_cellPadGetData(ppu_context* ctx)
     uint32_t port_no = (uint32_t)ctx->gpr[3];
     uint32_t data_ea = (uint32_t)ctx->gpr[4];
     int32_t rc = cellPadGetData(port_no, (void*)(uintptr_t)data_ea);
-    if (rc == 0 && port_no == 0 && data_ea && venide_input_is_enabled()) {
-        int32_t len = (int32_t)vm_read32(data_ea);
-        if (len > 0) {
-            venide_input_merge_pad(data_ea, len);
-        }
+    if (rc == 0 && port_no == 0 && data_ea) {
+        venide_input_merge_pad(data_ea, (int32_t)vm_read32(data_ea));
     }
     ctx->gpr[3] = (uint64_t)(int64_t)rc;
 }
@@ -2160,7 +2143,6 @@ extern "C" void venide_hle_register_common(void)
     ps3_hle_register_ctx(0xCE4374F6u, "cellGamePatchCheck",          hle_venide_cellGamePatchCheck);
     ps3_hle_register_ctx(0xDB9819F3u, "cellGameDataCheck",           hle_venide_cellGameDataCheck);
     ps3_hle_register_ctx(0x70ACEC67u, "cellGameContentPermit",       hle_venide_cellGameContentPermit);
-    ps3_hle_register_ctx(0x1DFBFDD6u, "cellSaveDataListLoad2",       hle_venide_cellSaveDataListLoad2);
     ps3_hle_register_ctx(0xFBD5C856u, "cellSaveDataAutoLoad2",       hle_venide_cellSaveDataAutoLoad2);
     ps3_hle_register_ctx(0x011EE38Bu, "_cellSpursLFQueueInitialize", hle_venide_cellSpursLFQueueInitialize);
     ps3_hle_register_ctx(0x8A85674Du, "_cellSpursLFQueuePushBody",   hle_venide_cellSpursLFQueuePushBody);
