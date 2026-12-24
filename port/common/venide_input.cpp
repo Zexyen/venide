@@ -35,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(_WIN32)
@@ -421,6 +422,7 @@ static std::u16string    g_text, g_text_prompt;
 static uint32_t          g_text_limit = 0;
 static std::atomic<int>  g_text_state{VENIDE_TEXT_IDLE};
 static std::atomic<bool> g_text_dirty{false};   /* the overlay needs a redraw */
+static std::atomic<uint16_t> g_text_pad{0};     /* pad buttons the entry has already acted on */
 static std::atomic<bool> g_title_dirty{false};
 static std::atomic<bool> g_window_attached{false};
 
@@ -680,6 +682,43 @@ static bool text_key(uint16_t code, bool pressed)
     return true;
 }
 
+/* Pad side of a text entry, so a name can be set without a keyboard: up/down
+ * changes the last letter, right adds one, left deletes, Cross or START
+ * confirms, Circle cancels. Returns true while the title must not see the
+ * buttons, which lasts until the one that closed the entry is released. */
+static bool text_pad(uint16_t btn, uint64_t t_ms)
+{
+    static constexpr std::u16string_view kLetters =
+        u"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.";
+    static uint64_t repeat_ms = 0;
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    const uint16_t prev = g_text_pad.exchange(btn);
+    const int st = g_text_state.load();
+    if (st == VENIDE_TEXT_IDLE) {
+        g_text_pad.store(prev ? btn : 0);
+        return prev && btn;
+    }
+    uint16_t hit = btn & ~prev;
+    if (hit) repeat_ms = t_ms + 400;
+    else if (t_ms >= repeat_ms) { hit = btn & (kPadUp | kPadDown); repeat_ms = t_ms + 80; }
+    if (st != VENIDE_TEXT_TYPING || !hit) return true;
+
+    if (hit & (kPadCross | kPadStart)) g_text_state.store(VENIDE_TEXT_OK);
+    else if (hit & kPadCircle)         g_text_state.store(VENIDE_TEXT_CANCELLED);
+    else if (hit & kPadLeft) { if (!g_text.empty()) g_text.pop_back(); }
+    else if (hit & (kPadUp | kPadDown | kPadRight)) {
+        if (g_text.empty() || (hit & kPadRight)) {
+            if (g_text.size() < g_text_limit) g_text.push_back(kLetters[0]);
+        } else {
+            const size_t n = kLetters.size(), at = kLetters.find(g_text.back());
+            g_text.back() = at == kLetters.npos ? kLetters[0]
+                                                : kLetters[(at + ((hit & kPadUp) ? 1 : n - 1)) % n];
+        }
+    }
+    g_text_dirty.store(true);
+    return true;
+}
+
 static std::string current_title()
 {
     std::string t = g_base_title;
@@ -840,7 +879,7 @@ static Overlay make_overlay_locked() /* g_text_mu held */
     Overlay o{{
         { g_text_prompt, 46, 60, 170, 180, 190 },
         { g_text + u'_', 80, 150, 255, 255, 255 },
-        { u"Enter = OK     Esc = Cancel", 38, 246, 170, 180, 190 },
+        { u"Enter / Cross = OK     Esc / Circle = Cancel     D-pad = Letters", 34, 246, 170, 180, 190 },
     }};
     for (char16_t& c : o[0].text) if (c < 0x20) c = u' '; /* prompts carry line breaks */
     return o;
@@ -1452,6 +1491,7 @@ extern "C" int venide_input_text_begin(const uint16_t* prompt, const uint16_t* i
     for (; prompt && *prompt; ++prompt) g_text_prompt.push_back(static_cast<char16_t>(*prompt));
     for (; initial && *initial && g_text.size() < limit; ++initial) g_text.push_back(static_cast<char16_t>(*initial));
     g_text_limit = limit;
+    g_text_pad.store(0xFFFFu); /* the button that opened the entry is still held */
     g_text_state.store(VENIDE_TEXT_TYPING);
     g_text_dirty.store(true);
     return 1;
@@ -1482,11 +1522,6 @@ extern "C" uint32_t venide_input_text_end(uint16_t* out, uint32_t cap)
     }
     clear_all_inputs(); /* the Enter that confirmed must not land on a pad bind */
     return n;
-}
-
-extern "C" int venide_input_is_enabled(void)
-{
-    return g_cfg.enabled ? 1 : 0;
 }
 
 extern "C" void venide_input_flush_kb(void)
@@ -1548,9 +1583,16 @@ extern "C" int venide_input_consume_mouse_pitch(float* out_dpitch_rad)
 
 extern "C" void venide_input_merge_pad(uint32_t data_ea, int32_t len)
 {
-    if (!g_cfg.enabled || !data_ea || len <= 0 || !vm_base) return;
+    if (!data_ea || !vm_base) return;
+    const uint32_t digital = data_ea + 4u + kOffDigital1 * 2u;
+    static uint16_t held = 0; /* len 0 means nothing changed since the last report */
+    if (len > 0) held = static_cast<uint16_t>((guest_r16(digital) & 0xFFu) | (guest_r16(digital + 2u) << 8));
+    if (text_pad(held, now_ms())) {
+        if (len > 0) { guest_w16(digital, 0); guest_w16(digital + 2u, 0); }
+        return;
+    }
+    if (!g_cfg.enabled || len <= 0) return;
     if (!g_window_focused.load(std::memory_order_acquire)) return;
-    if (g_text_state.load() != VENIDE_TEXT_IDLE) return; /* typing a name is not piloting */
 
     const uint64_t t_ms = now_ms();
     auto active = [&](ActionId a) -> bool {

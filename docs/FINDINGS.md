@@ -207,11 +207,18 @@ Verdict Day as well:
    reads disc `01.00` `skeyguide.bin` (v`0x100`) and corrupts menu state. Our
    override also avoids creating directories inside read-only `PS3_VFS_ROOT` /
    `PS3_HDD0_ROOT`.
-4. **`cellSaveDataListLoad2` `OK_LAST` Handling (`0x1DFBFDD6`)**: When no save
-   files exist (`dirNum == 0`), ACV's `funcList` returns
-   `CELL_SAVEDATA_CBRESULT_OK_LAST` (`1`). Translating `CELL_SAVEDATA_ERROR_NODATA`
-   (`0x8002B40B`) to `CELL_OK` (`0`) unblocks the save-load state machine so
-   trophy registration, `BootDataLoad`, and `BNGLOGO`/`FROMLOGO` run.
+4. **`cellSaveDataListLoad2` `OK_LAST` Handling (`0x1DFBFDD6`)**: ACV's `funcList`
+   lists the saves and returns `CELL_SAVEDATA_CBRESULT_OK_LAST` (`1`) whether or
+   not one exists. That ends the call with `CELL_OK`; going on to `funcStat`
+   makes a finished save fail to load (black screen after the offline notices).
+   Fixed in the engine's `cellSaveData.c`, no port override.
+   Two more things only a finished save reaches: ACV's DLC tables
+   (`param/*.bin.edat`) need a licence, so without one `npDrmIsAvailable` says so
+   and the game uses the disc's, and `ps3_fs_hide_path` hides the DLC's re-sorted
+   `image/partsthumbnail` sheets that would no longer match them. The menus' blur
+   chain re-lays one buffer (352x182, then 160x90) and reads the old image in the
+   first draw; `rsx_draw_engine.c` keeps it as `prev` until that draw is done
+   (yellow World Menu, green garage without it).
 5. **Edge Zlib SPU `CellSpursLFQueue` (`0x011EE38B` & `0x8A85674D`)**: Decoded
    directly from lifted SPU `image=1` (`spu_0000_at_01A06C00`): `m_pop2` at
    `+0x00`, `m_pop` at `+0x06`, `m_push` at `+0x08`, `m_size` at `+0x10`,
@@ -242,8 +249,9 @@ Verdict Day as well:
    on the host keyboard (SDL text events on Linux, `WM_CHAR` on Windows); the
    panel over the game picture shows the prompt and the text (drawn by the Vulkan
    backend's `set_overlay` on Linux, an owned popup on Windows, nothing on macOS
-   yet), Enter confirms, Esc cancels, and
-   keys stay off `cellPad`/`cellKb` meanwhile. `FINISHED` is queued from the
+   yet), Enter confirms, Esc cancels. A pad can spell too: up/down changes the
+   last letter, right adds one, left deletes, Cross confirms, Circle cancels.
+   Keys and pad buttons stay off `cellPad`/`cellKb` meanwhile. `FINISHED` is queued from the
    title's own `cellSysutilCheckCallback` poll. `VENIDE_OSK_TEXT`, or a run
    with no window, answers at once (falling back to the title's default text,
    then `"Raven"`) so unattended runs never wait on a keyboard.
