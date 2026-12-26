@@ -48,11 +48,12 @@ The build does not notice a title update that is added or removed later: delete
 [Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
 
 - `runtime.protect_zero=false`: the game crashes without it.
-- `gpu.xenos.readback_resolve=some`: ACs are reported black without readback. The starting
-  AC has its textures in this mode, at 61 fps on the prologue street. `full` is exact but
-  drops the same spot to 33-39 fps. If paint made in the garage looks wrong, try it.
+- `gpu.xenos.readback_resolve=some`: ACs are reported black without readback. This mode alone
+  still mixes up the paint of AC parts, so `acv/src/acv_hooks.cpp` switches to the exact
+  `full` mode while the game paints a part. `full` all the time drops the prologue street
+  from about 130 to 33-39 fps. A mode set by hand turns the switching off.
 
-`acv/src/acv_hooks.cpp` fixes a hang when a movie opens or is skipped.
+`acv/src/acv_hooks.cpp` also fixes a hang when a movie opens or is skipped.
 
 ## When to switch
 
