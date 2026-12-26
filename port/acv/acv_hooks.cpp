@@ -63,7 +63,12 @@
  *     Scales its 5-frame App->frame_count (+0x4) grace window proportionally
  *     with frame rate so the window remains ~166.7 ms instead of shrinking at
  *     high FPS.
+ *
+ *  4. AppPad::Update (0x001FBF48) menu key repeat:
+ *     Rewrites its delay (0x01D12A18) and interval (0x01D12A1C) frame counts
+ *     each frame, so held buttons scroll menus at the PS3's pace (menu_repeat.h).
  */
+#include "menu_repeat.h"
 #include "venide_game_info.h"
 #include "venide_input.h"
 
@@ -436,11 +441,21 @@ constexpr uint32_t kBitsDecayDnOrig       = 0x3CF5C28Fu;
 constexpr uint32_t kBitsDecay08Orig       = 0x3F4CCCCDu;
 constexpr uint32_t kBitsLeanStepOrig      = 0x3C888889u;
 
+/* AppPad::Update's menu repeat counts, in frames (their only reader) */
+constexpr uint32_t kRepeatDelayEa         = 0x01D12A18u;
+constexpr uint32_t kRepeatIntervalEa      = 0x01D12A1Cu;
+constexpr uint32_t kRepeatDelayOrig       = 15u;
+constexpr uint32_t kRepeatIntervalOrig    = 5u;
+
 constexpr uint32_t kDantelionFlipUnlocked = 5u;
 
 bool g_acv_unlock_fps     = false;
 bool g_acv_decouple_logic = true;
 bool g_acv_patch_consts   = false;
+bool g_acv_patch_repeat   = false;
+
+/* VBlanks the game wants each frame held for: 1 in menus, 2 in 3D gameplay. */
+std::atomic<uint32_t> g_acv_native_vblanks{1};
 
 std::atomic<double> g_acv_smooth_dt{1.0 / 30.0};
 
@@ -491,6 +506,8 @@ void acv_hook_flip_set_mode(ppu_context* ctx)
 {
     static int s_log_count = 0;
     const uint32_t req = static_cast<uint32_t>(ctx->gpr[4]);
+    if (req != kDantelionFlipUnlocked)
+        g_acv_native_vblanks.store(req >= 2 && req <= 4 ? req : 1, std::memory_order_relaxed);
     if (g_acv_unlock_fps && req != kDantelionFlipUnlocked) {
         if (s_log_count < 8) {
             std::fprintf(stderr,
@@ -527,6 +544,14 @@ void acv_hook_wait_vblank(ppu_context* ctx)
     if (!g_acv_unlock_fps) {
         func_011EBE10(ctx);
         return;
+    }
+
+    if (g_acv_patch_repeat) {
+        static thread_local MenuRepeat s_repeat;
+        const uint32_t vblanks = g_acv_native_vblanks.load(std::memory_order_relaxed);
+        s_repeat.tick(MenuRepeat::clock::now());
+        vm_write32(kRepeatDelayEa,    s_repeat.frames(kRepeatDelayOrig, vblanks));
+        vm_write32(kRepeatIntervalEa, s_repeat.frames(kRepeatIntervalOrig, vblanks));
     }
 
     /* In unlocked mode (mode = 5), WaitVBlank returns immediately and ACV's
@@ -700,6 +725,9 @@ static void acv_register_hooks(void)
     }
 
     g_acv_patch_consts = verify_acv_0103_const_pools();
+    g_acv_patch_repeat = g_acv_decouple_logic &&
+                         vm_read32(kRepeatDelayEa) == kRepeatDelayOrig &&
+                         vm_read32(kRepeatIntervalEa) == kRepeatIntervalOrig;
 
     ppu_register_function(kAcvFlipInitAddr,       acv_hook_flip_init);
     ppu_register_function(kAcvFlipSetModeAddr,    acv_hook_flip_set_mode);
@@ -708,11 +736,12 @@ static void acv_register_hooks(void)
     ppu_register_function(kAcvFrameWindowAddr,    acv_hook_frame_window_00D81750);
 
     const char* lim = std::getenv("VENIDE_FPS_LIMIT");
-    std::printf("[acv] BLUS30516 01.03 FPS hooks registered (fps=%s, unlock=%s, decouple=%s, const_patch=%s)\n",
+    std::printf("[acv] BLUS30516 01.03 FPS hooks registered (fps=%s, unlock=%s, decouple=%s, const_patch=%s, menu_repeat=%s)\n",
                 (lim && *lim) ? lim : "native",
                 g_acv_unlock_fps ? "on" : "off",
                 g_acv_decouple_logic ? "on" : "off",
-                g_acv_patch_consts ? "ok" : "skipped");
+                g_acv_patch_consts ? "ok" : "skipped",
+                g_acv_patch_repeat ? "ok" : "skipped");
 }
 
 static void acv_load_prx_modules(void)
