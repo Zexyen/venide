@@ -52,6 +52,8 @@ The build does not notice a title update that is added or removed later: delete
   AC has its textures in this mode, at 61 fps on the prologue street. `full` is exact but
   drops the same spot to 33-39 fps. If paint made in the garage looks wrong, try it.
 
+`acv/src/acv_hooks.cpp` fixes a hang when a movie opens or is skipped.
+
 ## When to switch
 
 Go to the prologue street (`m0299`), then play one full mission. Switch if all three hold:
