@@ -1,0 +1,14 @@
+[project]
+name = "acv"
+sdk_version = "0.16.0"
+game_root = "assets"
+hook_sources = ["src"]
+
+# A title update is applied when its default.xexp is beside default.xex.
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated/default"
+
+# Functions that codegen reports as UnresolvedCall go here:
+# [entrypoint.functions]
+# 0x82001234 = {}

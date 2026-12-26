@@ -1,4 +1,4 @@
-# Never commit copyrighted material: PS3 disc dumps, decrypted ELFs, SELF/PRX
+# Never commit copyrighted material: PS3 or Xbox 360 disc dumps, decrypted ELFs, SELF/PRX
 # binaries, game assets, keys, or anything derived from them that contains the
 # game's code or assets.
 *.iso
@@ -37,6 +37,10 @@
 *.FSB
 *.fev
 *.FEV
+*.xex
+*.XEX
+*.xexp
+*.XEXP
 
 # Generated / extracted per-game artifacts (regenerated from the user's dump)
 games/*/extracted/
@@ -46,6 +50,9 @@ games/*/spu/
 games/*/disasm/
 games/*/save/
 games/save/
+xbox360/*/assets/
+xbox360/*/generated/
+xbox360/*/save/
 
 # Build outputs & packaging
 build/

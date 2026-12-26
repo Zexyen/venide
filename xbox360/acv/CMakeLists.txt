@@ -1,0 +1,35 @@
+# Armored Core V (Xbox 360), recompiled with ReXGlue. See ../README.md.
+
+cmake_minimum_required(VERSION 3.25)
+project(acv LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Built from source: the prebuilt Linux SDK only works with libstdc++ 13.
+set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rexglue-sdk" CACHE PATH "ReXGlue SDK source")
+if(NOT EXISTS "${REXSDK_DIR}/thirdparty/sdl3/CMakeLists.txt")
+  message(FATAL_ERROR
+    "ReXGlue SDK not found in ${REXSDK_DIR}.\n"
+    "Run: git submodule update --init --recursive --checkout --depth 1 xbox360/rexglue-sdk")
+endif()
+add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+
+# Codegen runs before any other target, so without the game not even the tool that extracts it builds.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex")
+  message(STATUS "acv: skipped (no assets/default.xex; extract the game, then configure again)")
+  return()
+endif()
+rexglue_project(acv OUTPUT_DIR generated/default)
+
+# OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
+add_library(acv_common OBJECT src/acv_hooks.cpp)
+rexglue_setup_host_library(acv_common)
+
+if(WIN32)
+  add_executable(acv WIN32 src/main.cpp)
+else()
+  add_executable(acv src/main.cpp)
+endif()
+rexglue_setup_target(acv)
+target_link_libraries(acv PRIVATE acv_common)

@@ -57,6 +57,7 @@ scripts/
   build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
   release.py          Releases: container build -> AppImage, or a Windows .zip (needs Docker)
 packaging/linux/      The release build container
+xbox360/              Trial of the Xbox 360 version on ReXGlue (xbox360/README.md)
 docs/
   FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
   brand/              Nest Program VENIDE logo, mark and icon set
