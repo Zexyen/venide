@@ -2,3 +2,5 @@
 	path = xbox360/rexglue-sdk
 	url = https://github.com/rexglue/rexglue-sdk.git
 	update = none
+	# The build patches it, see xbox360/patches.
+	ignore = dirty

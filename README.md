@@ -79,6 +79,26 @@ build does not notice an update that is added later.
 
 ## Settings
 
+### Resolution
+
+The game draws at 1280x720. To draw sharper, add both of these to the run command. You can also press
+F4 in the game, set them there, choose **Save to config** and start the game again.
+
+```sh
+--gpu.resolution_scale_x=3 --gpu.resolution_scale_y=3
+```
+
+| Scale | Resolution | Speed in AC Test on an RX 9070 XT | Video memory |
+| --- | --- | --- | --- |
+| 2 | 2560x1440 | 30 fps, about 60% load | about 3.5 GB |
+| 3 | 3840x2160 | 30 fps, about 85% load | about 5 GB |
+| 4 | 5120x2880 | 21 fps, too slow | about 9 GB |
+
+From 3x on, ACs are black without `xbox360/patches/rexglue-scaled-readback.patch`. The build applies
+the patches in that folder to the SDK.
+
+### Defaults
+
 `xbox360/acv/src/main.cpp` changes three ReXGlue defaults. The first two come from Xenia's reports
 on [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
 [Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
@@ -100,6 +120,7 @@ movie opens or is skipped.
 ```text
 xbox360/
   acv/              Armored Core V: build files, defaults (main.cpp) and fixes (acv_hooks.cpp)
+  patches/          Fixes for the SDK, applied by the build
   rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
 docs/brand/         VENIDE logo, mark and icon set
 ```

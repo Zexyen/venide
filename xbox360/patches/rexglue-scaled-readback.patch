@@ -1,0 +1,39 @@
+Read back scaled images above 4 GB in the scaled buffer. Without this the paint of ACs is black from 3x.
+Remove it when the SDK has a fix: v0.16.1 does not.
+
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 4b9aaf27..ac5f67e3 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -4034,7 +4034,7 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+     }
+ 
+     VkBuffer scaled_resolve_buffer = texture_cache_->GetScaledResolveBuffer();
+-    if (scaled_resolve_buffer == VK_NULL_HANDLE || scaled_start > static_cast<u64>(UINT32_MAX)) {
++    if (scaled_resolve_buffer == VK_NULL_HANDLE) {
+       return true;
+     }
+ 
+@@ -4072,8 +4072,11 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+ 
+     VkDescriptorBufferInfo buffer_infos[2] = {};
+     buffer_infos[0].buffer = scaled_resolve_buffer;
+-    buffer_infos[0].offset = 0;
+-    buffer_infos[0].range = VK_WHOLE_SIZE;
++    // The scaled buffer is over 4 GB from 3x3, so the binding starts near the data. 256 is the
++    // largest offset alignment that Vulkan allows a device to require.
++    const u32 source_offset_bytes = static_cast<u32>(scaled_start & 255);
++    buffer_infos[0].offset = scaled_start - source_offset_bytes;
++    buffer_infos[0].range = rex::RoundUpPow2(source_offset_bytes + scaled_length, u64(4));
+     buffer_infos[1].buffer = resolve_downscale_buffer_;
+     buffer_infos[1].offset = 0;
+     buffer_infos[1].range = written_length;
+@@ -4113,7 +4116,7 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+     constants.scale_y = texture_cache_->GetDrawResolutionScaleY();
+     constants.pixel_size_log2 = pixel_size_log2;
+     constants.tile_count = tile_count;
+-    constants.source_offset_bytes = static_cast<u32>(scaled_start);
++    constants.source_offset_bytes = source_offset_bytes;
+     constants.half_pixel_offset = (GetXenosSettings().readback_resolve_half_pixel_offset.Get() &&
+                                    (constants.scale_x > 1 || constants.scale_y > 1))
+                                       ? 1u
