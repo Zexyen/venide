@@ -43,7 +43,7 @@ The build does not notice a title update that is added or removed later: delete
 
 ## Settings
 
-`acv/src/main.cpp` changes two defaults, both from Xenia's reports on
+`acv/src/main.cpp` changes three defaults. The first two come from Xenia's reports on
 [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
 [Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
 
@@ -52,8 +52,12 @@ The build does not notice a title update that is added or removed later: delete
   still mixes up the paint of AC parts, so `acv/src/acv_hooks.cpp` switches to the exact
   `full` mode while the game paints a part. `full` all the time drops the prologue street
   from about 130 to 33-39 fps. A mode set by hand turns the switching off.
+- `apu.max_queued_frames=12`: room for a sound device with a big buffer. It adds about 20 ms of
+  sound delay. If the sound has gaps, try 24.
 
-`acv/src/acv_hooks.cpp` also fixes a hang when a movie opens or is skipped.
+`acv/src/acv_hooks.cpp` also spaces out the audio callback, because voice lines lasted up to
+8 times too long on a sound device with a buffer of 1024 samples or more. It also fixes a hang
+when a movie opens or is skipped.
 
 ## When to switch
 

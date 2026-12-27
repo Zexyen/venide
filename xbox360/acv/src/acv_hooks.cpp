@@ -2,7 +2,9 @@
 
 #include "generated/default/acv_funcs.h"
 
+#include <chrono>
 #include <mutex>
+#include <thread>
 
 #include <rex/ppc/hook.h>
 #include <rex/ppc/midasm.h>
@@ -10,6 +12,7 @@
 
 REX_EXTERN(__imp__sub_82947D08);
 REX_EXTERN(__imp__sub_82948830);
+REX_EXTERN(__imp__sub_832DDA20);
 
 // The movie stop thread waits forever for a PulseEvent, and a pulse sent while it is busy is lost:
 // the game then hangs when a movie opens or is skipped. Wait 16 ms at a time instead, the thread
@@ -50,4 +53,18 @@ REX_HOOK_RAW(sub_82947D08) {
 REX_HOOK_RAW(sub_82948830) {
   ExactReadback exact;
   __imp__sub_82948830(ctx, base);
+}
+
+// Callback that mixes one audio frame. The console calls it every 5.33 ms. The SDK calls it once per
+// frame that the sound device takes, so a device with a big buffer gets 4 or more calls at once.
+// Voices then stutter and take up to 8 times longer, and the mission waits for them. Space the calls
+// out, a little faster than the console so that the queue fills up again.
+// shortcut: a device that takes over 12 frames (3072 samples) at once has gaps, raise
+// apu.max_queued_frames if one turns up.
+REX_HOOK_RAW(sub_832DDA20) {
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point next;  // Only the audio worker thread runs this.
+  std::this_thread::sleep_until(next);
+  next = Clock::now() + std::chrono::microseconds(5000);
+  __imp__sub_832DDA20(ctx, base);
 }
