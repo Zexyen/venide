@@ -38,7 +38,7 @@ endif()
 rexglue_project(acv OUTPUT_DIR generated/default)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
-add_library(acv_common OBJECT src/acv_hooks.cpp src/affogato.cpp)
+add_library(acv_common OBJECT src/acv_hooks.cpp src/affogato.cpp src/frame_rate.cpp src/mouse_look.cpp src/wide_screen.cpp)
 rexglue_setup_host_library(acv_common)
 
 if(WIN32)
