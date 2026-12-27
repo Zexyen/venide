@@ -19,7 +19,8 @@ and [Layered](https://github.com/Zexyen/Layered).
 
 ## Status
 
-Early work in progress. There is no download of this version yet, you build it yourself.
+Early work in progress. [Downloads](https://github.com/Zexyen/venide/releases) for Windows and Linux have the
+setup steps in their README.txt, or you can [build it yourself](#build).
 
 - **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
   finish at 30 fps. Higher frame rates, ultrawide pictures, and keyboard and mouse.
@@ -27,7 +28,8 @@ Early work in progress. There is no download of this version yet, you build it y
   two missions were finished without the update, and not played through again with it.
 - **Tested less:** higher frame rates and ultrawide, only in the menus, AC Test and the first part of
   Story Mission 01.
-- **Not tested yet:** Windows, discs of other regions, most missions, custom paint and emblems,
+- **Windows:** only the launcher and the title screen, in Wine and not on a Windows PC.
+- **Not tested yet:** discs of other regions, most missions, custom paint and emblems,
   online play.
 - **Known problems:** the game crashed once while loading and the cause is not known. Sound has gaps
   on sound devices with a buffer of 4096 samples or more.
@@ -178,6 +180,7 @@ xbox360/
                     launcher and F9 panel (affogato.cpp), frame rate (frame_rate.cpp), keyboard and
                     mouse (mouse_look.cpp), and ultrawide (wide_screen.cpp)
   patches/          Fixes for the SDK, applied by the build
+  release/          Builds the downloads (release.sh)
   rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
 docs/brand/         VENIDE logo, mark and icon set
 ```

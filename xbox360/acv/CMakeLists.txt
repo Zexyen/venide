@@ -8,23 +8,29 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Built from source: the prebuilt Linux SDK only works with libstdc++ 13.
 set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rexglue-sdk" CACHE PATH "ReXGlue SDK source")
-if(NOT EXISTS "${REXSDK_DIR}/thirdparty/sdl3/CMakeLists.txt")
-  message(FATAL_ERROR
-    "ReXGlue SDK not found in ${REXSDK_DIR}.\n"
-    "Run: git submodule update --init --recursive --checkout --depth 1 xbox360/rexglue-sdk")
-endif()
-
-# Fixes that the SDK does not have yet. A patch that reverses cleanly is already applied.
-file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/../patches/*.patch")
-foreach(patch IN LISTS patches)
-  execute_process(COMMAND git apply --reverse --check "${patch}"
-    WORKING_DIRECTORY "${REXSDK_DIR}" RESULT_VARIABLE missing ERROR_QUIET)
-  if(missing)
-    execute_process(COMMAND git apply "${patch}"
-      WORKING_DIRECTORY "${REXSDK_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+if(EXISTS "${REXSDK_DIR}/lib/cmake/rexglue")
+  # The SDK's own package, for the Windows build of ../release/release.sh. REXGLUE_TOOL runs on the build machine.
+  find_package(rexglue REQUIRED CONFIG PATHS "${REXSDK_DIR}" NO_DEFAULT_PATH)
+  set_target_properties(rex::rexglue PROPERTIES IMPORTED_LOCATION_RELEASE "${REXGLUE_TOOL}")
+else()
+  if(NOT EXISTS "${REXSDK_DIR}/thirdparty/sdl3/CMakeLists.txt")
+    message(FATAL_ERROR
+      "ReXGlue SDK not found in ${REXSDK_DIR}.\n"
+      "Run: git submodule update --init --recursive --checkout --depth 1 xbox360/rexglue-sdk")
   endif()
-endforeach()
-add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+
+  # Fixes that the SDK does not have yet. A patch that reverses cleanly is already applied.
+  file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/../patches/*.patch")
+  foreach(patch IN LISTS patches)
+    execute_process(COMMAND git apply --reverse --check "${patch}"
+      WORKING_DIRECTORY "${REXSDK_DIR}" RESULT_VARIABLE missing ERROR_QUIET)
+    if(missing)
+      execute_process(COMMAND git apply "${patch}"
+        WORKING_DIRECTORY "${REXSDK_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+  endforeach()
+  add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+endif()
 
 # Codegen runs before any other target, so without the game not even the tool that extracts it builds.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex")
