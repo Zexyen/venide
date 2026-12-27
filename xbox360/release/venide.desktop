@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Venide
+Comment=Armored Core V on PC
+Exec=acv
+Icon=venide
+Categories=Game;
+Terminal=false

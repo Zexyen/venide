@@ -19,8 +19,8 @@ and [Layered](https://github.com/Zexyen/Layered).
 
 ## Status
 
-Early work in progress. [Downloads](https://github.com/Zexyen/venide/releases) for Windows and Linux have the
-setup steps in their README.txt, or you can [build it yourself](#build).
+Early work in progress. [Downloads](https://github.com/Zexyen/venide/releases) for Windows and Linux are set up as
+[README.txt](xbox360/release/README.txt) says, or you can [build it yourself](#build).
 
 - **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
   finish at 30 fps. Higher frame rates, ultrawide pictures, and keyboard and mouse.

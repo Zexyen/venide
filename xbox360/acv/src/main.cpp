@@ -34,11 +34,16 @@ class AcvApp : public rex::app::TitleApp {
     // The game reads back the AC paint that it renders. Without this, ACs are black.
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.xenos.readback_resolve", "some"));
 
-    // The game, the update and the saves are next to the build folder that holds this program.
+    // The game, the update and the saves are next to this program or above its build folder. Without a
+    // game there, an AppImage uses the user's data folder, as its own folder is read-only.
     std::filesystem::path root = rex::platform::GetExecutableFolder();
     std::error_code error;
     while (!std::filesystem::exists(root / "assets/default.xex", error)) {
-      if (root == root.parent_path()) return rex::Ok();
+      if (root == root.parent_path()) {
+        if (!rex::platform::IsPackagedApp()) return rex::Ok();
+        root = rex::platform::GetUserFolder() / "venide";
+        break;
+      }
       root = root.parent_path();
     }
     const std::pair<const char*, std::filesystem::path> paths[] = {{"title.game_root", root / "assets"},
