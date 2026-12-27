@@ -22,9 +22,11 @@ and [Layered](https://github.com/Zexyen/Layered).
 Early work in progress. There is no download of this version yet, you build it yourself.
 
 - **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
-  finish, at 30 fps in missions.
+  finish at 30 fps. Higher frame rates, ultrawide pictures, and keyboard and mouse.
 - **Tested on:** Linux with an AMD RX 9070 XT, and the USA disc with Title Update 3. The
   two missions were finished without the update, and not played through again with it.
+- **Tested less:** higher frame rates and ultrawide, only in the menus, AC Test and the first part of
+  Story Mission 01.
 - **Not tested yet:** Windows, discs of other regions, most missions, custom paint and emblems,
   online play.
 - **Known problems:** the game crashed once while loading and the cause is not known. Sound has gaps
@@ -68,8 +70,8 @@ cmake --build --preset linux-amd64-release
 ./out/build/linux-amd64/Release/acv
 ```
 
-This opens the Affogato Launcher, where you change the settings and start the game. To play with a
-keyboard, turn on **Settings > Controls > Keyboard as controller** first.
+This opens the Affogato Launcher, where you change the settings and start the game. A controller works
+at once, and so do the keyboard and mouse, see [Keyboard and mouse](#keyboard-and-mouse).
 
 If step 4 stops with `UnresolvedCall`, add the addresses that it lists to
 `[entrypoint.functions]` in `xbox360/acv/acv_manifest.toml` and build again.
@@ -89,11 +91,53 @@ once to `xbox360/acv/save/acv.toml`.
   the panel has a button for it.
 - Language and sound buffer can only be changed in the launcher.
 - The game does not pause while the panel is open, but your AC gets no input.
-- With **Mouse view** on, the panel takes the keyboard and mouse, not the controller.
 
 `--no-launcher` starts the game at once. All other ReXGlue settings are in the F4 menu, where you must
 choose **Save to config**, or on the command line, such as `--gpu.resolution_scale_x=3`. The command
 line wins over the saved settings.
+
+### Keyboard and mouse
+
+The mouse turns the AC and its view directly, by the same angle at every frame rate. **Mouse look**,
+**Mouse speed** and **Mouse up and down** in the Controls tab change it. The pointer is free in menus.
+
+| Key | Button | In a mission | In menus |
+| --- | --- | --- | --- |
+| W A S D | Left stick | Move | Choose |
+| Mouse, or I J K L | Right stick | Turn and look | |
+| Left mouse button | RT | Right arm weapon, scan | |
+| Right mouse button | LT | Left arm weapon, spot | |
+| Space, Enter | A | Jump, boost drive | Confirm |
+| Left Shift | X | High boost, boost charge | |
+| Left Ctrl | Left stick press | Glide boost | |
+| Q | LB | Boost on or off | Tab to the left |
+| E | RB | Shoulder unit | Tab to the right |
+| F | Y | Bay shift, Ultimate Weapon | |
+| R, Backspace | B | Recon unit | Back |
+| V, middle mouse button | Right stick press | Scan mode | |
+| Arrows | D-pad | Down: purge arm unit, left: buzzer, right: text chat | Choose |
+| Escape | Start | Pause | Button guide |
+| Tab | Back | | |
+
+These are the buttons of the game's own default layout. To change a key, press F4, open `hid`, click
+**Rebind**, press the key and choose **Save to config**. Shift and Ctrl on their own only work as
+text, such as `keybind_x = "LShift"` under `[hid]` in `acv.toml`. Remove a line there to get its key
+above back.
+
+### Frame rate
+
+The console shows 30 frames per second in missions. **Frame rate** raises this, up to no limit at
+all, and the game keeps its speed. VSync also limits it to the rate of your screen. 30 leaves the
+timing of the console as it is.
+
+`xbox360/acv/src/frame_rate.cpp` holds the places where the game counts frames instead of time. If
+something runs too fast or too slow above 30, please report it.
+
+### Ultrawide
+
+**Aspect ratio** shows more to the left and right in 21:9 or 32:9. Menus, the HUD and movies keep
+their shape in the middle. Some menus show parts at the sides that a 16:9 picture hides. Other shapes
+up to 4:1 work as text, such as `--acv.aspect_ratio=24:10`.
 
 ### Resolution
 
@@ -130,8 +174,9 @@ movie opens or is skipped.
 
 ```text
 xbox360/
-  acv/              Armored Core V: build files, defaults (main.cpp), fixes (acv_hooks.cpp), and the
-                    launcher and F9 panel (affogato.cpp)
+  acv/              Armored Core V: build files, defaults (main.cpp), fixes (acv_hooks.cpp), the
+                    launcher and F9 panel (affogato.cpp), frame rate (frame_rate.cpp), keyboard and
+                    mouse (mouse_look.cpp), and ultrawide (wide_screen.cpp)
   patches/          Fixes for the SDK, applied by the build
   rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
 docs/brand/         VENIDE logo, mark and icon set

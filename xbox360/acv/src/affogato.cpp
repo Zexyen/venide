@@ -78,6 +78,18 @@ const std::vector<Tab>& Tabs() {
          {"ui.window_width", "ui.window_height"},
          {{"1280x720", "0"}, {"1920x1080", "1920 1080"}, {"2560x1440", "2560 1440"}, {"3840x2160", "3840 2160"}},
          0},
+        {"Frame rate",
+         "How many frames the game shows each second in a mission. The game keeps its speed at every "
+         "rate. VSync also limits it to the rate of your screen.",
+         {"acv.frame_rate"},
+         {{"30 (original)", "30"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"144", "144"}, {"165", "165"},
+          {"240", "240"}, {"No limit", "0"}},
+         0},
+        {"Aspect ratio",
+         "Shows more to the left and right on an ultrawide screen. Menus and movies keep their shape.",
+         {"acv.aspect_ratio"},
+         {{"16:9", "16:9"}, {"21:9 (2560x1080)", "64:27"}, {"21:9 (3440x1440)", "43:18"}, {"32:9", "32:9"}},
+         0},
         {"Antialiasing",
          "Smooths jagged edges, and makes the picture a little softer. Applies when the game starts.",
          {"gpu.xenos.swap_post_effect"},
@@ -106,17 +118,20 @@ const std::vector<Tab>& Tabs() {
        {{"Vibration", "Let the game vibrate the controller.", {"hid.vibration"}, on_off, 1},
         {"Left stick deadzone", "Raise it if the AC moves on its own.", {"hid.left_stick_deadzone"}, deadzone, 0},
         {"Right stick deadzone", "Raise it if the view moves on its own.", {"hid.right_stick_deadzone"}, deadzone, 0},
-        {"Keyboard as controller",
-         "Play with the keyboard. The keys can be changed in the F4 menu, under hid.",
+        {"Keyboard",
+         "Play with the keyboard. It works next to a controller. The README lists the keys, and the F4 "
+         "menu changes them, under hid.",
          {"hid.mnk_mode"},
          on_off,
-         0},
-        {"Mouse view", "The mouse turns the view. Needs Keyboard as controller.", {"hid.mnk_mouse"}, on_off, 0},
+         1},
+        {"Mouse look", "The mouse turns the AC and its view.", {"acv.mouse_look"}, on_off, 1},
         {"Mouse speed",
          "How far the view turns when the mouse moves.",
-         {"hid.mnk_sensitivity"},
+         {"acv.mouse_speed"},
          {{"25%", "0.25"}, {"50%", "0.5"}, {"75%", "0.75"}, {"100%", "1"}, {"150%", "1.5"}, {"200%", "2"}, {"300%", "3"}},
-         3}}},
+         3},
+        {"Mouse up and down", "Which way the view turns when the mouse moves up.", {"acv.mouse_invert_y"},
+         {{"Normal", "false"}, {"Inverted", "true"}}, 0}}},
       {"Game",
        {{"Language",
          "The language of the game. The disc has these three.",
@@ -224,7 +239,9 @@ struct Input {
                                                   ImGuiKey_RightArrow, ImGuiKey_Enter, ImGuiKey_Escape,
                                                   ImGuiKey_Q, ImGuiKey_E};
     std::array<bool, kNavCount> down{};
-    for (rex::u32 user = 0; user < rex::hid::IInputSystem::kMaxUsers; ++user) {
+    // The keyboard is also a controller, and one key must not count as both.
+    const bool keys = g_app->GetInput().IsAnyKeyDown();
+    for (rex::u32 user = 0; !keys && user < rex::hid::IInputSystem::kMaxUsers; ++user) {
       const auto reading = g_app->GetInput().GetState(user);
       if (!reading) continue;
       const auto& state = reading->state;
@@ -430,7 +447,7 @@ struct SettingsList {
 
     const ImVec2 moved = ImGui::GetIO().MouseDelta;
     for (int i = 0; i < rows; ++i) {
-      const Box b{area.x, area.y + 42 + float(i) * 47, area.w, 42};
+      const Box b{area.x, area.y + 42 + float(i) * 45, area.w, 40};
       const Box value{b.x + b.w - value_width, b.y, value_width, b.h};
       if (c.Hovered(b) && (moved.x != 0 || moved.y != 0) && sel != i) {
         sel = i;

@@ -11,7 +11,10 @@
 #include <rex/string/text.h>
 
 #include "affogato.h"
+#include "frame_rate.h"
 #include "generated/default/acv_init.h"
+#include "mouse_look.h"
+#include "wide_screen.h"
 
 class AcvApp : public rex::app::TitleApp {
  public:
@@ -20,6 +23,9 @@ class AcvApp : public rex::app::TitleApp {
  protected:
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
+    REX_TRY_VOID(frame_rate::Register(settings));
+    REX_TRY_VOID(mouse_look::Register(settings));
+    REX_TRY_VOID(wide_screen::Register(settings));
     // The command line can still change these.
     // The game reads low addresses, which crashes it when they are protected.
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "runtime.protect_zero", "false"));

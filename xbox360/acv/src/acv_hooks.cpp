@@ -12,6 +12,7 @@
 #include <rex/settings_registry.h>
 
 #include "affogato.h"
+#include "mouse_look.h"
 
 REX_EXTERN(__imp__sub_829598F8);
 REX_EXTERN(__imp__sub_8295A420);
@@ -82,7 +83,9 @@ REX_HOOK_RAW(sub_82BAE170) {
   if (ctx.r3.u32 != 0) return;
   uint8_t* pad = base + state + 4;
   static constexpr uint8_t kNeutral[12] = {};
-  if (affogato::TakesPad(std::memcmp(pad, kNeutral, 4) != 0)) std::memset(pad, 0, sizeof kNeutral);
+  const bool panel = affogato::TakesPad(std::memcmp(pad, kNeutral, 4) != 0);
+  if (panel) std::memset(pad, 0, sizeof kNeutral);
+  mouse_look::Update(panel);
 }
 
 // XInputGetKeystroke(user, flags, keystroke).
