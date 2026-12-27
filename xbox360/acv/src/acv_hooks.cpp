@@ -3,6 +3,7 @@
 #include "generated/default/acv_funcs.h"
 
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -10,9 +11,13 @@
 #include <rex/ppc/midasm.h>
 #include <rex/settings_registry.h>
 
+#include "affogato.h"
+
 REX_EXTERN(__imp__sub_829598F8);
 REX_EXTERN(__imp__sub_8295A420);
 REX_EXTERN(__imp__sub_83305110);
+REX_EXTERN(__imp__sub_82BAE170);
+REX_EXTERN(__imp__sub_82BAE248);
 
 // The movie stop thread waits forever for a PulseEvent, and a pulse sent while it is busy is lost:
 // the game then hangs when a movie opens or is skipped. Wait 16 ms at a time instead, the thread
@@ -67,4 +72,21 @@ REX_HOOK_RAW(sub_83305110) {
   std::this_thread::sleep_until(next);
   next = Clock::now() + std::chrono::microseconds(5000);
   __imp__sub_83305110(ctx, base);
+}
+
+// The controller works the Affogato panel while it is open, so the game must not see it.
+// XInputGetState(user, state). The buttons, triggers and sticks are 12 bytes after the packet number.
+REX_HOOK_RAW(sub_82BAE170) {
+  const uint32_t state = ctx.r4.u32;
+  __imp__sub_82BAE170(ctx, base);
+  if (ctx.r3.u32 != 0) return;
+  uint8_t* pad = base + state + 4;
+  static constexpr uint8_t kNeutral[12] = {};
+  if (affogato::TakesPad(std::memcmp(pad, kNeutral, 4) != 0)) std::memset(pad, 0, sizeof kNeutral);
+}
+
+// XInputGetKeystroke(user, flags, keystroke).
+REX_HOOK_RAW(sub_82BAE248) {
+  __imp__sub_82BAE248(ctx, base);
+  if (ctx.r3.u32 == 0 && affogato::TakesPad(true)) ctx.r3.u64 = 0x10D2;  // ERROR_EMPTY
 }

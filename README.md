@@ -64,12 +64,12 @@ cp update/default.xexp assets/
 cmake --preset linux-amd64
 cmake --build --preset linux-amd64-release
 
-# 5. Run it. Saves go to save/, so deleting the build keeps them.
-./out/build/linux-amd64/Release/acv --title.game_root=assets --title.update_root=update \
-  --app.user_root=$PWD/save
+# 5. Run it. Saves and settings go to save/, so deleting the build keeps them.
+./out/build/linux-amd64/Release/acv
 ```
 
-To play with a keyboard and mouse, add `--hid.mnk_mode=true` to the last command.
+This opens the Affogato Launcher, where you change the settings and start the game. To play with a
+keyboard, turn on **Settings > Controls > Keyboard as controller** first.
 
 If step 4 stops with `UnresolvedCall`, add the addresses that it lists to
 `[entrypoint.functions]` in `xbox360/acv/acv_manifest.toml` and build again.
@@ -79,22 +79,33 @@ build does not notice an update that is added later.
 
 ## Settings
 
+### Affogato
+
+The launcher and the panel that **F9** opens in the game have the same settings: display, audio,
+controls and language. Both work with a controller, the keyboard and the mouse. A change is saved at
+once to `xbox360/acv/save/acv.toml`.
+
+- A setting shown in amber waits for a restart. The launcher restarts the game when you start it, and
+  the panel has a button for it.
+- Language and sound buffer can only be changed in the launcher.
+- The game does not pause while the panel is open, but your AC gets no input.
+- With **Mouse view** on, the panel takes the keyboard and mouse, not the controller.
+
+`--no-launcher` starts the game at once. All other ReXGlue settings are in the F4 menu, where you must
+choose **Save to config**, or on the command line, such as `--gpu.resolution_scale_x=3`. The command
+line wins over the saved settings.
+
 ### Resolution
 
-The game draws at 1280x720. To draw sharper, add both of these to the run command. You can also press
-F4 in the game, set them there, choose **Save to config** and start the game again.
+The game draws at 1280x720. **Render resolution** makes it sharper.
 
-```sh
---gpu.resolution_scale_x=3 --gpu.resolution_scale_y=3
-```
-
-| Scale | Resolution | Speed in AC Test on an RX 9070 XT | Video memory |
+| Setting | Resolution | Speed in AC Test on an RX 9070 XT | Video memory |
 | --- | --- | --- | --- |
-| 2 | 2560x1440 | 30 fps, about 60% load | about 3.5 GB |
-| 3 | 3840x2160 | 30 fps, about 85% load | about 5 GB |
-| 4 | 5120x2880 | 21 fps, too slow | about 9 GB |
+| 1440p | 2560x1440 | 30 fps, about 60% load | about 3.5 GB |
+| 4K | 3840x2160 | 30 fps, about 85% load | about 5 GB |
+| 5K | 5120x2880 | 21 fps, too slow | about 9 GB |
 
-From 3x on, ACs are black without `xbox360/patches/rexglue-scaled-readback.patch`. The build applies
+From 4K on, ACs are black without `xbox360/patches/rexglue-scaled-readback.patch`. The build applies
 the patches in that folder to the SDK.
 
 ### Defaults
@@ -119,7 +130,8 @@ movie opens or is skipped.
 
 ```text
 xbox360/
-  acv/              Armored Core V: build files, defaults (main.cpp) and fixes (acv_hooks.cpp)
+  acv/              Armored Core V: build files, defaults (main.cpp), fixes (acv_hooks.cpp), and the
+                    launcher and F9 panel (affogato.cpp)
   patches/          Fixes for the SDK, applied by the build
   rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
 docs/brand/         VENIDE logo, mark and icon set
