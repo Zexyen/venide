@@ -8,6 +8,9 @@ hook_sources = ["src"]
 [entrypoint]
 file_path = "assets/default.xex"
 out_directory_path = "generated/default"
+# The game's Lua scripts leave through these on an error. Without them such an error crashes the game.
+setjmp_address = 0x830FEB80
+longjmp_address = 0x830FB560
 
 # Functions that codegen reports as UnresolvedCall go here:
 # [entrypoint.functions]
