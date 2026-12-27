@@ -7,143 +7,104 @@
   </picture>
 </p>
 
-<p>
-  <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
-</p>
-
-A shared native PC static recompilation project for *Armored Core V* (PS3,
-NTSC-U, `BLUS30516`) and *Armored Core: Verdict Day* (PS3, NTSC-U,
-`BLUS31194`), built on [sp00nznet/ps3recomp](https://github.com/sp00nznet/ps3recomp).
-
-> **Bring your own game.** This repository holds no game code, assets, disc
-> dumps, keys, or Sony SDK code. Release downloads hold the game's program
-> translated to native code, and no assets or PS3 firmware. Either way you need
-> your own legally dumped copy of the game(s).
-
-## Architecture
+A native PC static recompilation of *Armored Core V*, made from the Xbox 360 version and built on
+[ReXGlue](https://github.com/rexglue/rexglue-sdk). *Armored Core: Verdict Day* is planned.
 
 Part of the [**Nest Program**](https://github.com/Zexyen/NEST) alongside
 [Phobos](https://github.com/Zexyen/Phobos), [Deimos](https://github.com/Zexyen/Deimos),
 and [Layered](https://github.com/Zexyen/Layered).
 
-Because *Armored Core V* and *Verdict Day* share FromSoftware's **Dantelion2**
-engine, 98.5% of their PS3 firmware imports, 64/65 LV2 syscalls, and the exact
-same FMOD Ex / Edge Zlib / `cellSail` middleware stack — while weighing ~47k–48k
-PPU functions each — Venide uses a **single shared repository** that produces
-**two per-game executables** (`venide-acv` and `venide-acvd`) plus a unified
-launcher (`venide`).
+> **Bring your own game.** This repository holds no game code, assets, disc dumps or keys.
+> You need your own legally dumped copy of the game.
 
-Full binary, import, syscall, and SPU comparison: [docs/FINDINGS.md](docs/FINDINGS.md).
+## Status
+
+Early work in progress. There is no download of this version yet, you build it yourself.
+
+- **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
+  finish, at 30 fps in missions.
+- **Tested on:** Linux with an AMD RX 9070 XT, and the USA disc without a title update.
+- **Not tested yet:** Windows, Title Update 1, most missions, custom paint and emblems, online play.
+- **Known problems:** the game crashed once while loading and the cause is not known. Sound has gaps
+  on sound devices with a buffer of 4096 samples or more.
+
+### Looking for the PS3 version?
+
+Venide started from the PS3 version. That code is in the read-only
+[`PS3-Prototype`](https://github.com/Zexyen/venide/tree/PS3-Prototype) branch, and
+[v0.1.0 and v0.2-beta1](https://github.com/Zexyen/venide/releases) are builds of it.
+
+## Build
+
+You need Clang 20 or newer (22 on Windows), CMake 3.25, Ninja, and a dump of your Xbox 360 disc.
+These commands are for Linux. On Windows use the `win-amd64` presets and folders.
+
+```sh
+# 1. Get the code, then the SDK. A normal clone skips the SDK, as it is over 500 MB.
+git clone https://github.com/Zexyen/venide.git
+cd venide
+git submodule update --init --recursive --checkout --depth 1 xbox360/rexglue-sdk
+cd xbox360/acv
+
+# 2. Build the tool that reads the disc (the game is skipped until step 4).
+cmake --preset linux-amd64
+cmake --build --preset linux-amd64-release --target rexglue
+rexglue=../rexglue-sdk/out/linux-amd64/Release/rexglue
+
+# 3. Extract the disc.
+$rexglue vfs dump /path/to/acv.iso assets
+
+# 4. Recompile and build the game.
+cmake --preset linux-amd64
+cmake --build --preset linux-amd64-release
+
+# 5. Run it. Saves go to save/, so deleting the build keeps them.
+./out/build/linux-amd64/Release/acv --title.game_root=assets --app.user_root=$PWD/save
+```
+
+To play with a keyboard and mouse, add `--hid.mnk_mode=true` to the last command.
+
+If step 4 stops with `UnresolvedCall`, add the addresses that it lists to
+`[entrypoint.functions]` in `xbox360/acv/acv_manifest.toml` and build again.
+
+### Title update (not tested)
+
+Extract the update after step 3 and put its `default.xexp` beside `default.xex`:
+
+```sh
+$rexglue vfs dump /path/to/title-update /tmp/acv-tu
+cp /tmp/acv-tu/default.xexp assets/
+```
+
+The build does not notice an update that is added or removed later: delete
+`xbox360/acv/generated/` and build again.
+
+## Settings
+
+`xbox360/acv/src/main.cpp` changes three ReXGlue defaults. The first two come from Xenia's reports
+on [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
+[Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
+
+- `runtime.protect_zero=false`: the game crashes without it.
+- `gpu.xenos.readback_resolve=some`: ACs are reported black without readback. This mode alone
+  still mixes up the paint of AC parts, so `acv_hooks.cpp` switches to the exact `full` mode while
+  the game paints a part. `full` all the time drops the prologue street from about 130 to 33-39 fps
+  with the frame limits off. A mode set by hand turns the switching off.
+- `apu.max_queued_frames=12`: room for a sound device with a big buffer. It adds about 20 ms of
+  sound delay. If the sound has gaps, try 24.
+
+`xbox360/acv/src/acv_hooks.cpp` also spaces out the audio callback, because voice lines lasted up to
+8 times too long on a sound device with a buffer of 1024 samples or more. It also fixes a hang when a
+movie opens or is skipped.
 
 ## Layout
 
 ```text
-assets/               Application icon (`icon.svg`, `icon.png`, `icon.ico`) and launcher mark
-engine/               sp00nznet/ps3recomp submodule (runtime, lifters, RSX/SPU)
-launcher/             Affogato Launcher (affogato.py, settings.json, ui/, tests)
-cmake/
-  VenideGame.cmake    Reusable CMake helper for per-game ps3recomp targets
-  PortExtensions.cmake Optional build extensions hook
-port/
-  common/             Shared runner, guest VM arena, Dantelion2/HLE overrides
-  launcher/           Unified `venide` launcher dispatching acv / acvd
-  acv/                Armored Core V (BLUS30516) hooks & overrides
-  acvd/               Armored Core: Verdict Day (BLUS31194) hooks, DLC & overrides
-  release/            README.txt packaged with releases
-games/
-  acv/                game.json & config.toml for Armored Core V
-  acvd/               game.json & config.toml for Armored Core: Verdict Day
-scripts/
-  build_venide.py     End-to-end decrypt -> analyze -> lift -> build -> run
-  release.py          Releases: container build -> AppImage, or a Windows .zip (needs Docker)
-packaging/linux/      The release build container
-xbox360/              Trial of the Xbox 360 version on ReXGlue (xbox360/README.md)
-docs/
-  FINDINGS.md         Verified ELF, NID, syscall, SPU, and asset comparison
-  brand/              Nest Program VENIDE logo, mark and icon set
-recomplauncher.json   RecompLauncher / NEST manifest
+xbox360/
+  acv/              Armored Core V: build files, defaults (main.cpp) and fixes (acv_hooks.cpp)
+  rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
+docs/brand/         VENIDE logo, mark and icon set
 ```
 
-Decrypted ELFs (`games/*/extracted/`), analysis outputs (`games/*/analysis/`),
-lifted C++ (`games/*/recompiled/`), lifted SPU images (`games/*/spu/`), and
-build trees (`build/`) are gitignored and never committed.
-
-## Playing a release
-
-Linux and Windows 10/11 (x86-64) with *Armored Core V* only, so far. You need a
-processor with AVX2, Vulkan 1.1, and [RPCS3](https://rpcs3.net) with the PS3 firmware, your
-dump of `BLUS30516` (as a folder) and its 01.03 update installed.
-
-On Linux:
-
-```sh
-chmod +x Venide-PC-*.AppImage && ./Venide-PC-*.AppImage
-```
-
-On Windows, extract the whole `.zip` to a folder of yours and start `venide.exe`.
-
-The Affogato Launcher opens, finds the game where RPCS3 has it, and has RPCS3
-decrypt `EBOOT.BIN` the first time you play. More in
-[port/release/README.txt](port/release/README.txt).
-
-## Requirements to build
-
-- Linux x86-64, Windows 10/11 x64, or macOS arm64
-- Python 3.10+
-- Clang or GCC (Linux/macOS) or Visual Studio 2022 / clang-cl (Windows), CMake 3.20+, Ninja
-- SDL2 (Linux/macOS)
-- The Vulkan headers and glslang (Linux/Windows; on Windows from the Vulkan SDK, or pass
-  `-DPS3RECOMP_VULKAN_INCLUDE_DIR` and `-DCMAKE_PREFIX_PATH`)
-- Your own legally dumped copy of *Armored Core V* (`BLUS30516`) and/or
-  *Armored Core: Verdict Day* (`BLUS31194`), plus a way to decrypt `EBOOT.BIN`
-  (e.g. RPCS3's `--decrypt`)
-
-## Quickstart
-
-Clone with the `ps3recomp` submodule:
-
-```sh
-git clone --recursive https://github.com/Zexyen/venide.git
-cd venide
-```
-
-Run the pipeline for one or both titles:
-
-```sh
-# 1. Copy and decrypt EBOOT.BIN into games/<id>/extracted/ (read-only on source)
-python3 scripts/build_venide.py decrypt --game acvd
-
-# 2. Run ps3recomp analysis (OPD functions, imports, embedded SPU ELFs)
-python3 scripts/build_venide.py analyze --game acvd
-
-# 3. Lift PPU functions and SPU images
-python3 scripts/build_venide.py lift --game acvd --spu
-
-# 4. Configure and build (auto-detects lifted games, plus `venide` launcher)
-#    (--vulkan: the renderer on Linux; Windows has it by default, leave it out on macOS)
-python3 scripts/build_venide.py build --game acvd --vulkan
-
-# 5. Launch via the unified launcher
-./build/venide acvd
-```
-
-Pass `--game acv` or `--game both` to build *Armored Core V* or both titles.
-With no games lifted yet, `cmake -B build -G Ninja && cmake --build build` still
-configures and builds the `venide` launcher and `ps3recomp_runtime`.
-
-## Affogato Launcher
-
-To verify your PS3 dumps, run the build pipeline with live progress, edit
-`pc_settings.ini`, and launch *Armored Core V* or *Verdict Day* from the
-graphical launcher:
-
-```sh
-python3 launcher/affogato.py
-```
-
-The launcher uses Python's standard library only and listens on `127.0.0.1`
-with a per-run token. Pass `--no-window` to print the local URL without opening
-a Chromium app window, or `--release` when running beside prebuilt binaries.
-
-For a unified launcher across all *Armored Core* static recompilation projects,
-see [NEST](https://github.com/Zexyen/NEST).
+The extracted disc (`xbox360/acv/assets/`), the code generated from it (`xbox360/acv/generated/`),
+saves and builds are gitignored and never committed.

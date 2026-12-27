@@ -43,6 +43,7 @@
 *.XEXP
 
 # Generated / extracted per-game artifacts (regenerated from the user's dump)
+# games/ is from the PS3 prototype, checkouts that built it still hold game files there.
 games/*/extracted/
 games/*/analysis/
 games/*/recompiled/

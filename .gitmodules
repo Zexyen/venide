@@ -1,7 +1,3 @@
-[submodule "engine"]
-	path = engine
-	url = https://github.com/Zexyen/ps3recomp.git
-	branch = venide
 [submodule "xbox360/rexglue-sdk"]
 	path = xbox360/rexglue-sdk
 	url = https://github.com/rexglue/rexglue-sdk.git

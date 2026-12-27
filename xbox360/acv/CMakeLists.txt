@@ -1,4 +1,4 @@
-# Armored Core V (Xbox 360), recompiled with ReXGlue. See ../README.md.
+# Armored Core V (Xbox 360), recompiled with ReXGlue. See ../../README.md.
 
 cmake_minimum_required(VERSION 3.25)
 project(acv LANGUAGES CXX)
