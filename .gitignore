@@ -54,6 +54,7 @@ games/save/
 xbox360/*/assets/
 xbox360/*/generated/
 xbox360/*/save/
+xbox360/*/update/
 
 # Build outputs & packaging
 build/

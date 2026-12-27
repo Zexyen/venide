@@ -1,4 +1,4 @@
-// Armored Core V (Xbox 360) hooks and overrides.
+// Armored Core V (Xbox 360) hooks and overrides. The addresses are those of Title Update 3.
 
 #include "generated/default/acv_funcs.h"
 
@@ -10,9 +10,9 @@
 #include <rex/ppc/midasm.h>
 #include <rex/settings_registry.h>
 
-REX_EXTERN(__imp__sub_82947D08);
-REX_EXTERN(__imp__sub_82948830);
-REX_EXTERN(__imp__sub_832DDA20);
+REX_EXTERN(__imp__sub_829598F8);
+REX_EXTERN(__imp__sub_8295A420);
+REX_EXTERN(__imp__sub_83305110);
 
 // The movie stop thread waits forever for a PulseEvent, and a pulse sent while it is busy is lost:
 // the game then hangs when a movie opens or is skipped. Wait 16 ms at a time instead, the thread
@@ -20,7 +20,7 @@ REX_EXTERN(__imp__sub_832DDA20);
 REX_MIDASM_HOOK(MovieStopWait, (PPCRegister& timeout_us)) {
   timeout_us.s64 = 16000;
 }
-REX_MIDASM_AT(MovieStopWait, 0x8243B6D0, after, r4);
+REX_MIDASM_AT(MovieStopWait, 0x824417F0, after, r4);
 
 // Exact copies of rendered images wait for the GPU, which halves the frame rate when always on.
 // "some" copies only the first render to an address. The game paints every AC part in one shared
@@ -44,15 +44,15 @@ class ExactReadback {
 };
 
 // Paint of one AC part.
-REX_HOOK_RAW(sub_82947D08) {
+REX_HOOK_RAW(sub_829598F8) {
   ExactReadback exact;
-  __imp__sub_82947D08(ctx, base);
+  __imp__sub_829598F8(ctx, base);
 }
 
 // Emblem of one AC part.
-REX_HOOK_RAW(sub_82948830) {
+REX_HOOK_RAW(sub_8295A420) {
   ExactReadback exact;
-  __imp__sub_82948830(ctx, base);
+  __imp__sub_8295A420(ctx, base);
 }
 
 // Callback that mixes one audio frame. The console calls it every 5.33 ms. The SDK calls it once per
@@ -61,10 +61,10 @@ REX_HOOK_RAW(sub_82948830) {
 // out, a little faster than the console so that the queue fills up again.
 // shortcut: a device that takes over 12 frames (3072 samples) at once has gaps, raise
 // apu.max_queued_frames if one turns up.
-REX_HOOK_RAW(sub_832DDA20) {
+REX_HOOK_RAW(sub_83305110) {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point next;  // Only the audio worker thread runs this.
   std::this_thread::sleep_until(next);
   next = Clock::now() + std::chrono::microseconds(5000);
-  __imp__sub_832DDA20(ctx, base);
+  __imp__sub_83305110(ctx, base);
 }

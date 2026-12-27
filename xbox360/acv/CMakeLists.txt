@@ -20,6 +20,10 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex")
   message(STATUS "acv: skipped (no assets/default.xex; extract the game, then configure again)")
   return()
 endif()
+# The hooks patch code at the addresses of the update.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xexp")
+  message(FATAL_ERROR "acv: no assets/default.xexp. Title Update 3 is needed, see ../../README.md.")
+endif()
 rexglue_project(acv OUTPUT_DIR generated/default)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.

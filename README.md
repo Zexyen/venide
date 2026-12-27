@@ -23,8 +23,10 @@ Early work in progress. There is no download of this version yet, you build it y
 
 - **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
   finish, at 30 fps in missions.
-- **Tested on:** Linux with an AMD RX 9070 XT, and the USA disc without a title update.
-- **Not tested yet:** Windows, Title Update 1, most missions, custom paint and emblems, online play.
+- **Tested on:** Linux with an AMD RX 9070 XT, and the USA disc with Title Update 3. The
+  two missions were finished without the update, and not played through again with it.
+- **Not tested yet:** Windows, discs of other regions, most missions, custom paint and emblems,
+  online play.
 - **Known problems:** the game crashed once while loading and the cause is not known. Sound has gaps
   on sound devices with a buffer of 4096 samples or more.
 
@@ -36,8 +38,10 @@ Venide started from the PS3 version. That code is in the read-only
 
 ## Build
 
-You need Clang 20 or newer (22 on Windows), CMake 3.25, Ninja, and a dump of your Xbox 360 disc.
-These commands are for Linux. On Windows use the `win-amd64` presets and folders.
+You need Clang 20 or newer (22 on Windows), CMake 3.25, Ninja, a dump of your Xbox 360 disc, and
+Title Update 3 (version 1.03) for it. An update only fits the disc it was made for: the one for the
+USA disc has title ID `4E4D084F` and media ID `320FF4C0`. These commands are for Linux. On Windows
+use the `win-amd64` presets and folders.
 
 ```sh
 # 1. Get the code, then the SDK. A normal clone skips the SDK, as it is over 500 MB.
@@ -51,15 +55,18 @@ cmake --preset linux-amd64
 cmake --build --preset linux-amd64-release --target rexglue
 rexglue=../rexglue-sdk/out/linux-amd64/Release/rexglue
 
-# 3. Extract the disc.
+# 3. Extract the disc and the update (the file itself, not a zip of it).
 $rexglue vfs dump /path/to/acv.iso assets
+$rexglue vfs dump /path/to/title-update update
+cp update/default.xexp assets/
 
 # 4. Recompile and build the game.
 cmake --preset linux-amd64
 cmake --build --preset linux-amd64-release
 
 # 5. Run it. Saves go to save/, so deleting the build keeps them.
-./out/build/linux-amd64/Release/acv --title.game_root=assets --app.user_root=$PWD/save
+./out/build/linux-amd64/Release/acv --title.game_root=assets --title.update_root=update \
+  --app.user_root=$PWD/save
 ```
 
 To play with a keyboard and mouse, add `--hid.mnk_mode=true` to the last command.
@@ -67,17 +74,8 @@ To play with a keyboard and mouse, add `--hid.mnk_mode=true` to the last command
 If step 4 stops with `UnresolvedCall`, add the addresses that it lists to
 `[entrypoint.functions]` in `xbox360/acv/acv_manifest.toml` and build again.
 
-### Title update (not tested)
-
-Extract the update after step 3 and put its `default.xexp` beside `default.xex`:
-
-```sh
-$rexglue vfs dump /path/to/title-update /tmp/acv-tu
-cp /tmp/acv-tu/default.xexp assets/
-```
-
-The build does not notice an update that is added or removed later: delete
-`xbox360/acv/generated/` and build again.
+If you built Venide before it needed the update, delete `xbox360/acv/generated/` before step 4. The
+build does not notice an update that is added later.
 
 ## Settings
 
@@ -106,5 +104,5 @@ xbox360/
 docs/brand/         VENIDE logo, mark and icon set
 ```
 
-The extracted disc (`xbox360/acv/assets/`), the code generated from it (`xbox360/acv/generated/`),
-saves and builds are gitignored and never committed.
+The extracted disc (`xbox360/acv/assets/`) and update (`xbox360/acv/update/`), the code generated
+from them (`xbox360/acv/generated/`), saves and builds are gitignored and never committed.
