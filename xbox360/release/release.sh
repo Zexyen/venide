@@ -38,23 +38,32 @@ BUILD
 
 acv=$here/../acv
 package=$dist/sdk/win-amd64
-linux=$dist/Venide-PC-$version-linux-x64
+appdir=$dist/AppDir
+linux=$appdir/usr/bin
+doc=$appdir/usr/share/doc/venide
 windows=$dist/Venide-PC-$version-windows-x64
-mkdir "$linux" "$windows"
+mkdir -p "$linux" "$appdir/usr/lib/fallback" "$doc" "$windows"
 cp "$acv"/out/release-linux/Release/{acv,lib*.so*} "$here/../rexglue-sdk/out/linux-amd64/Release/rexglue" "$linux"
 cp "$acv"/out/release-windows/Release/{acv.exe,*.dll} "$package/bin/rexglue.exe" "$windows"
-for folder in "$linux" "$windows"; do
+for folder in "$doc" "$windows"; do
     sed "s/{version}/$version/" "$here/README.txt" > "$folder/README.txt"
     cp "$here/../../LICENSE" "$folder/LICENSE.txt"
     cp "$package"/bin/rexglue-{COPYING,NOTICE}.txt "$folder"
     cp -r "$package/licenses" "$folder"
     cp "$acv/fonts/OFL-Rajdhani.txt" "$folder/licenses"
 done
-if grep -rlaF "$HOME" "$linux" "$windows"; then
+cp "$here/AppRun" "$here/venide.desktop" "$appdir"
+cp "$here/../../docs/brand/icon/venide-icon-256.png" "$appdir/venide.png"
+ln -s venide.png "$appdir/.DirIcon"
+if grep -rlaF "$HOME" "$appdir" "$windows"; then
     echo "release: the files above name your home folder" >&2
     exit 1
 fi
 cd "$dist"
-tar czf "$(basename "$linux").tar.gz" "$(basename "$linux")"
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e ARCH=x86_64 -e APPIMAGE_EXTRACT_AND_RUN=1 -v "$dist:/dist" \
+    venide-release bash -ec "
+        cp -L /usr/lib/x86_64-linux-gnu/{libstdc++.so.6,libgcc_s.so.1} /dist/AppDir/usr/lib/fallback
+        cp /usr/share/doc/libstdc++6/copyright '/dist/AppDir/usr/share/doc/venide/licenses/libstdc++.txt'
+        appimagetool --no-appstream /dist/AppDir /dist/Venide-PC-$version-linux-x64.AppImage"
 zip -qr "$(basename "$windows").zip" "$(basename "$windows")"
-sha256sum Venide-PC-*.tar.gz Venide-PC-*.zip | tee SHA256SUMS.txt
+sha256sum Venide-PC-*.AppImage Venide-PC-*.zip | tee SHA256SUMS.txt
