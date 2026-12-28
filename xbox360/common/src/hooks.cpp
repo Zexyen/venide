@@ -5,7 +5,7 @@
 #include <mutex>
 #include <thread>
 
-#include <rex/platform/thread.h>
+#include <rex/kernel/object/kernel_thread.h>
 #include <rex/ppc/hook.h>
 #include <rex/ppc/midasm.h>
 #include <rex/settings_registry.h>
@@ -28,8 +28,10 @@ REX_MIDASM_HOOK(MovieStopWait, (PPCRegister& timeout_us)) {
 
 // The draw thread polls without a pause while two frames wait for the display, which keeps a whole CPU
 // core busy at any limited frame rate. Sleep between the polls, the frames in the queue hide the delay.
+// It has to be the kernel's sleep, as that one ends the thread when the game closes. With a plain sleep
+// the SDK rarely gets to stop this loop, so closing the game could take most of a minute (#23).
 REX_MIDASM_HOOK(FrameQueueWait, (PPCRegister& queued)) {
-  if (queued.u32 >= 2) rex::platform::SleepFor(std::chrono::microseconds(200));
+  if (queued.u32 >= 2) rex::kernel::KernelThread::SleepFor(std::chrono::microseconds(200));
 }
 
 // Exact copies of rendered images wait for the GPU, which halves the frame rate when always on.
