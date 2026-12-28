@@ -1,0 +1,86 @@
+[project]
+name = "acvd"
+sdk_version = "0.16.0"
+game_root = "assets"
+hook_sources = ["src", "../common/src"]
+
+# A title update is applied when its default.xexp is beside default.xex.
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated/default"
+# The game's Lua scripts leave through these on an error. Without them such an error crashes the game.
+setjmp_address = 0x83276650
+longjmp_address = 0x83274890
+
+# Registers in C++ variables, which the compiler can keep in registers of the PC. This makes the
+# game code much faster.
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+cr_as_local = true
+non_argument_as_local = true
+non_volatile_as_local = true
+forward_stack_stores = true
+
+# Functions that codegen reports as UnresolvedCall go here, as 0x82001234 = {}
+[entrypoint.functions]
+# The functions that the hooks in ../common/src replace.
+0x82B54190 = { name = "PaintPart" }
+0x82B56DC8 = { name = "PaintEmblem" }
+0x83484C20 = { name = "MixAudioFrame" }
+0x83294558 = { name = "GetPadState" }
+0x83294630 = { name = "GetPadKeystroke" }
+0x82824E20 = { name = "IsFalling" }
+0x824A86C8 = { name = "SetFlatRect" }
+0x82BA1398 = { name = "PlaceOnScreen" }
+0x82B9E768 = { name = "DrawImage" }
+0x82D35B10 = { name = "DrawVertices" }
+0x828C4520 = { name = "UpdateAc" }
+0x828A5028 = { name = "UpdateViewAngle" }
+0x82968120 = { name = "UpdateScopeAngle" }
+0x8282A988 = { name = "UpdateMovement" }
+0x82BFFA00 = { name = "UpdateFollowCamera" }
+# These read registers that their caller set. Codegen reports them, see non_volatile_as_local.
+0x8296CC78 = { share_registers = true }
+0x83375470 = { share_registers = true }
+0x834EEDC8 = { share_registers = true }
+0x834FCBA8 = { share_registers = true }
+0x834FFE18 = { share_registers = true }
+0x835002A0 = { share_registers = true }
+0x8352CC78 = { share_registers = true }
+0x83536E10 = { share_registers = true }
+0x835771F8 = { share_registers = true }
+0x83577830 = { share_registers = true }
+0x8363C4F0 = { share_registers = true }
+0x8363D2A8 = { share_registers = true }
+0x8363D620 = { share_registers = true }
+0x8363FC30 = { share_registers = true }
+0x83640790 = { share_registers = true }
+0x83642E50 = { share_registers = true }
+0x836431C8 = { share_registers = true }
+0x836432E8 = { share_registers = true }
+0x83643400 = { share_registers = true }
+0x83643570 = { share_registers = true }
+0x836436B0 = { share_registers = true }
+0x83643858 = { share_registers = true }
+0x83643C48 = { share_registers = true }
+0x8365CFA0 = { share_registers = true }
+0x8365DF88 = { share_registers = true }
+0x8365E5D8 = { share_registers = true }
+0x8365EB30 = { share_registers = true }
+0x8365F0A0 = { share_registers = true }
+0x8365F448 = { share_registers = true }
+0x8365F708 = { share_registers = true }
+0x8365F970 = { share_registers = true }
+0x83660A98 = { share_registers = true }
+0x836712D8 = { share_registers = true }
+0x83671428 = { share_registers = true }
+0x83671688 = { share_registers = true }
+0x836717E0 = { share_registers = true }
+0x83671A58 = { share_registers = true }
+0x83671BC0 = { share_registers = true }
+0x83671E78 = { share_registers = true }
+0x83672270 = { share_registers = true }
+0x83688CC0 = { share_registers = true }
+0x83689768 = { share_registers = true }
+0x83689FA0 = { share_registers = true }
