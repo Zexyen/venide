@@ -18,17 +18,6 @@ else()
       "ReXGlue SDK not found in ${REXSDK_DIR}.\n"
       "Run: git submodule update --init --recursive --checkout --depth 1 xbox360/rexglue-sdk")
   endif()
-
-  # Fixes that the SDK does not have yet. A patch that reverses cleanly is already applied.
-  file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/../patches/*.patch")
-  foreach(patch IN LISTS patches)
-    execute_process(COMMAND git apply --reverse --check "${patch}"
-      WORKING_DIRECTORY "${REXSDK_DIR}" RESULT_VARIABLE missing ERROR_QUIET)
-    if(missing)
-      execute_process(COMMAND git apply "${patch}"
-        WORKING_DIRECTORY "${REXSDK_DIR}" COMMAND_ERROR_IS_FATAL ANY)
-    endif()
-  endforeach()
   add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 endif()
 

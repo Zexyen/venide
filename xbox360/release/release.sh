@@ -7,7 +7,7 @@
 # update in xbox360/acv as in the README, and the Microsoft headers and libraries from
 # `xwin splat --use-winsysroot-style --output <xwin folder>`.
 # Linux is built with the SDK from source. Windows uses the SDK's own package, as its Direct3D
-# shaders only build on Windows, so xbox360/patches is not in it.
+# shaders only build on Windows, so the commits of our fork are not in it.
 set -euo pipefail
 version=$1
 xwin=$(realpath "$2")

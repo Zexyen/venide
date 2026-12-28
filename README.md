@@ -154,13 +154,14 @@ The game draws at 1280x720. **Render resolution** makes it sharper.
 
 Measured on Linux with an RX 9070 XT and a Ryzen 7 7800X3D.
 
-The build applies the patches in `xbox360/patches` to the SDK. They change only the Vulkan code:
+The SDK comes from [our fork](https://github.com/Zexyen/rexglue-sdk/tree/venide): v0.16.0 with three
+commits on top. They change only the Vulkan code:
 
-- `rexglue-scaled-readback.patch`: from 4K on, ACs are black without it.
-- `rexglue-readback-some.patch`: skips copies that nothing reads, about 15% more frames at 4K.
-- `rexglue-resolve-to-texture.patch`: from 1440p on, writes rendered images straight into the textures
-  that the game reads. Loading them again took 40% of the GPU time at 4K. The copy to guest memory took
-  another 35%, so it is made later, and only if something reads it.
+- Read back scaled images above 4 GB: from 4K on, ACs are black without it.
+- Skip copies that nothing reads: about 15% more frames at 4K.
+- Write rendered images straight into the textures that the game reads, from 1440p on. Loading them
+  again took 40% of the GPU time at 4K. The copy to guest memory took another 35%, so it is made
+  later, and only if something reads it.
 
 ### Defaults
 
@@ -192,9 +193,8 @@ xbox360/
   acv/              Armored Core V: build files, defaults (main.cpp), fixes (acv_hooks.cpp), the
                     launcher and F9 panel (affogato.cpp), frame rate (frame_rate.cpp), keyboard and
                     mouse (mouse_look.cpp), and ultrawide (wide_screen.cpp)
-  patches/          Fixes for the SDK, applied by the build
   release/          Builds the downloads (release.sh)
-  rexglue-sdk/      ReXGlue SDK v0.16.0 (submodule)
+  rexglue-sdk/      ReXGlue SDK v0.16.0 with our fixes (submodule)
 docs/brand/         VENIDE logo, mark and icon set
 ```
 
