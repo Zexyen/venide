@@ -4,8 +4,10 @@
 #include "mouse_look.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <utility>
 
 #include <rex/hid/input_system.h>
@@ -51,6 +53,7 @@ bool IsOn(rex::hid::IInputSystem& input) {
 }
 
 bool PlaysNow() { return Clock::now() - g_looked.load() < std::chrono::milliseconds(500); }
+bool MouseTurns() { return Clock::now() - g_turned.load() < std::chrono::milliseconds(100); }
 
 void ReadMouse() {
   rex::hid::IInputSystem* input = REX_INPUT();
@@ -69,6 +72,7 @@ REX_EXTERN(__imp__UpdateViewAngle);
 REX_EXTERN(__imp__UpdateAc);
 REX_EXTERN(__imp__UpdateScopeAngle);
 REX_EXTERN(__imp__UpdateFollowCamera);
+REX_EXTERN(__imp__UpdateSight);
 
 rex::Result<void> mouse_look::Register(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(settings.Register(GetSettings()));
@@ -191,8 +195,7 @@ REX_HOOK_RAW(UpdateFollowCamera) {
   // Outside of a mission the address is stale.
   const uint32_t mover = PlaysNow() ? g_mover.load() : 0;
   if (mover) {
-    const bool turns = mover == last_mover && Word(base, camera + 96) != 0 &&
-                       Clock::now() - g_turned.load() < std::chrono::milliseconds(100);
+    const bool turns = mover == last_mover && Word(base, camera + 96) != 0 && MouseTurns();
     for (uint32_t axis = 0; axis < 3; ++axis) {
       const float place = At(base, mover + 560 + axis * 4), moved = place - last_place[axis];
       last_place[axis] = place;
@@ -209,4 +212,26 @@ REX_HOOK_RAW(UpdateFollowCamera) {
   }
   last_mover = mover;
   __imp__UpdateFollowCamera(ctx, base);
+}
+
+// Update(this, ac, seconds) of the sight of an AC. The sight is drawn where the AC is now, but the
+// camera of the same frame still follows the AC of the frame before, so the sight is ahead by one turn.
+// With a stick that's a steady offset. The steps of a mouse differ in each frame, which made the sight
+// jump around, so while the mouse turns the AC draw the sight from the frame before too.
+REX_HOOK_RAW(UpdateSight) {
+  using Place = std::array<uint8_t, 48>;
+  static uint32_t last_sight = 0;  // Only the AC of the player gets to these.
+  static Place last_place = {};
+  const uint32_t owner = ctx.r3.u32;
+  __imp__UpdateSight(ctx, base);
+  if (!t_player) return;
+  const uint32_t sight = Word(base, owner + 200);
+  Place place;
+  std::memcpy(place.data(), base + sight + 2352, place.size());
+  // The scope of a sniper cannon turns the view and not the AC.
+  if (sight == last_sight && !g_scope && MouseTurns()) {
+    std::memcpy(base + sight + 2352, last_place.data(), last_place.size());
+  }
+  last_place = place;
+  last_sight = sight;
 }

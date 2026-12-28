@@ -40,6 +40,7 @@ forward_stack_stores = true
 0x82968120 = { name = "UpdateScopeAngle" }
 0x8282A988 = { name = "UpdateMovement" }
 0x82BFFA00 = { name = "UpdateFollowCamera" }
+0x82882418 = { name = "UpdateSight" }
 # These read registers that their caller set. Codegen reports them, see non_volatile_as_local.
 0x8296CC78 = { share_registers = true }
 0x83375470 = { share_registers = true }
