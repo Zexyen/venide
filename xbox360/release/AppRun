@@ -1,12 +1,12 @@
 #!/bin/sh
-# Starts the game, or extracts the player's own disc and title update for it.
+# Starts the launcher or a game, or extracts the player's own disc and title update for a game.
 here=$(dirname "$(readlink -f "$0")")/usr
 # A system with an older C++ library gets ours. Never on others, as the graphics driver may need theirs.
-if ldd "$here"/bin/acv "$here"/bin/lib*.so* 2>&1 | grep -qE "(GLIBCXX|CXXABI)_.*not found"; then
+if ldd "$here"/bin/acv* "$here"/bin/lib*.so* 2>&1 | grep -qE "(GLIBCXX|CXXABI)_.*not found"; then
     export LD_LIBRARY_PATH="$here/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 if [ "$1" != --setup ]; then
-    exec "$here/bin/acv" "$@"
+    exec "$here/bin/acv" "$@"  # It runs acvd for --acvd.
 fi
 if [ $# != 3 ]; then
     echo "Usage: ${ARGV0:-$0} --setup <disc.iso> <title update file>" >&2
@@ -14,7 +14,16 @@ if [ $# != 3 ]; then
 fi
 set -e
 data=${XDG_DATA_HOME:-$HOME/.local/share}/venide
+# The title ID in the update tells which game this is. The folders are those that app.h looks in.
+case $(od -An -tx1 -j864 -N4 "$3" | tr -d ' ') in
+    4e4d084f) game="Armored Core V" option=--acv ;;
+    4e4d0864) game="Armored Core: Verdict Day" option=--acvd data=$data/acvd ;;
+    *)
+        echo "$3 is not a title update for Armored Core V (USA) or Verdict Day (World)" >&2
+        exit 1
+        ;;
+esac
 "$here/bin/rexglue" vfs dump "$2" "$data/assets"
 "$here/bin/rexglue" vfs dump "$3" "$data/update"
 cp "$data/update/default.xexp" "$data/assets/"
-echo "The game is ready in $data"
+echo "$game is ready in $data. ${ARGV0:-$0} $option starts it."

@@ -2,7 +2,7 @@
 name = "acv"
 sdk_version = "0.16.0"
 game_root = "assets"
-hook_sources = ["src"]
+hook_sources = ["src", "../common/src"]
 
 # A title update is applied when its default.xexp is beside default.xex.
 [entrypoint]
@@ -24,6 +24,22 @@ forward_stack_stores = true
 
 # Functions that codegen reports as UnresolvedCall go here, as 0x82001234 = {}
 [entrypoint.functions]
+# The functions that the hooks in ../common/src replace.
+0x829598F8 = { name = "PaintPart" }
+0x8295A420 = { name = "PaintEmblem" }
+0x83305110 = { name = "MixAudioFrame" }
+0x82BAE170 = { name = "GetPadState" }
+0x82BAE248 = { name = "GetPadKeystroke" }
+0x82797B00 = { name = "IsFalling" }
+0x8243CE30 = { name = "SetFlatRect" }
+0x822B47C0 = { name = "PlaceOnScreen" }
+0x8230D1A8 = { name = "DrawImage" }
+0x822B3B50 = { name = "DrawVertices" }
+0x8284DBA0 = { name = "UpdateAc" }
+0x828266E0 = { name = "UpdateViewAngle" }
+0x828C6A58 = { name = "UpdateScopeAngle" }
+0x8279DA10 = { name = "UpdateMovement" }
+0x829B7928 = { name = "UpdateFollowCamera" }
 # These read registers that their caller set. Codegen reports them, see non_volatile_as_local.
 0x828CB2F0 = { share_registers = true }
 0x831F5590 = { share_registers = true }

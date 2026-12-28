@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -15,12 +16,20 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 #include <imgui.h>
 
 #include <rex/hid/input_system.h>
 #include <rex/kernel/title_paths.h>
+#include <rex/platform/file.h>
+#include <rex/platform/process.h>
 #include <rex/settings_registry.h>
 #include <rex/ui/ui_system.h>
+
+#include "game.h"
 
 namespace affogato {
 namespace {
@@ -31,6 +40,8 @@ constexpr unsigned char kFontData[] = {
 #embed "../fonts/rajdhani-600.ttf"
 };
 #pragma clang diagnostic pop
+
+constexpr Game kGame = kGames[game::kIndex], kOtherGame = kGames[1 - game::kIndex];
 
 using Clock = std::chrono::steady_clock;
 
@@ -64,6 +75,11 @@ const std::vector<Tab>& Tabs() {
   static const std::vector<Choice> on_off = {{"Off", "false"}, {"On", "true"}};
   static const std::vector<Choice> deadzone = {{"Off", "0"},    {"5%", "0.05"}, {"10%", "0.1"},
                                                {"15%", "0.15"}, {"20%", "0.2"}, {"30%", "0.3"}};
+  static const std::vector<Choice> languages = [] {
+    std::vector<Choice> all;
+    for (const auto& [name, id] : game::kLanguages) all.push_back({name, id});
+    return all;
+  }();
   static const std::vector<Tab> tabs = {
       {"Display",
        {{"Render resolution",
@@ -134,9 +150,9 @@ const std::vector<Tab>& Tabs() {
          {{"Normal", "false"}, {"Inverted", "true"}}, 0}}},
       {"Game",
        {{"Language",
-         "The language of the game. The disc has these three.",
+         "The language of the game. The disc has these.",
          {"kernel.user_language"},
-         {{"English", "1"}, {"French", "4"}, {"Spanish", "5"}},
+         languages,
          0}}},
   };
   return tabs;
@@ -206,9 +222,19 @@ std::string Choose(const Row& row, int index) {
   return {};
 }
 
+std::filesystem::path OtherProgram() {
+  std::filesystem::path program = rex::platform::GetExecutableFolder() / kOtherGame.name;
+#ifdef _WIN32
+  program += ".exe";
+#endif
+  return program;
+}
+
 // Starts the program again, straight into the game. The settings that wait for this were saved,
 // so an option of the command line must not override them again.
 void Restart() {
+  // An AppImage always starts with the program of ACV, so --no-launcher is not enough.
+  const std::string at_once = std::string("--") + kGame.name;
   const std::span<const std::string> given = g_app->GetCommandLine().GetAll();
   const std::vector<std::string> pending = REX_SETTINGS().GetRestartPending();
   std::vector<std::string> args;
@@ -217,11 +243,11 @@ void Restart() {
     const std::string name = arg.substr(0, arg.find('='));
     if (std::ranges::any_of(pending, [&](const std::string& setting) { return name == "--" + setting; })) {
       if (name == arg && i + 1 < given.size() && !given[i + 1].starts_with("--")) ++i;
-    } else if (arg != "--no-launcher") {
+    } else if (arg != "--no-launcher" && arg != at_once) {
       args.push_back(arg);
     }
   }
-  args.push_back("--no-launcher");
+  args.push_back(at_once);
   rex::app::RequestRestart(args);
 }
 
@@ -487,8 +513,7 @@ ImDrawList* BeginSurface(const char* name, ImVec2 size) {
 
 class Launcher final : public rex::ui::DialogBase {
  public:
-  enum class State { kOpen, kStart, kExit };
-  State state = State::kOpen;
+  std::optional<Decision> decision;
 
   bool Draw(ImGuiIO& io) override {
     // A close request can still draw a frame.
@@ -508,6 +533,12 @@ class Launcher final : public rex::ui::DialogBase {
   }
 
  private:
+  struct Item {
+    const char* label;
+    const char* help;
+    enum { kStart, kOther, kSettings, kExit } action;
+  };
+
   static bool Exists(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::exists(path, error);
@@ -557,9 +588,9 @@ class Launcher final : public rex::ui::DialogBase {
 
   void Title(const Canvas& c) {
     const auto& paths = g_app->GetTitleRuntime().GetTitlePaths();
-    const std::filesystem::path game = paths.game_root.Get(), update = paths.update_root.Get();
-    const bool has_game = !game.empty() && Exists(game / "default.xex");
-    const bool has_update = !game.empty() && Exists(game / "default.xexp") && !update.empty() && Exists(update);
+    const std::filesystem::path files = paths.game_root.Get(), update = paths.update_root.Get();
+    const bool has_game = !files.empty() && Exists(files / "default.xex");
+    const bool has_update = !files.empty() && Exists(files / "default.xexp") && !update.empty() && Exists(update);
     const Row& resolution = Tabs()[0].rows[0];
     const Row& fullscreen = Tabs()[0].rows[1];
 
@@ -567,7 +598,7 @@ class Launcher final : public rex::ui::DialogBase {
     c.Panel(hero);
     c.Square(hero.x + 21, 153, kTeal);
     c.Text(hero.x + 38, 153, 22, kTeal, "Venide");
-    c.Text(hero.x + 21, 190, 16, kMute, "Armored Core V on PC,");
+    c.Text(hero.x + 21, 190, 16, kMute, std::string(kGame.title) + " on PC,");
     c.Text(hero.x + 21, 211, 16, kMute, "recompiled from the");
     c.Text(hero.x + 21, 232, 16, kMute, "Xbox 360 version");
     Mark(c, hero.x + 275, 158, 1.22f);
@@ -576,7 +607,7 @@ class Launcher final : public rex::ui::DialogBase {
       std::string value;
       ImU32 color;
     } lines[] = {{"Game files", has_game ? "Found" : "Missing", has_game ? kOk : kRed},
-                 {"Title Update 3", has_update ? "Found" : "Missing", has_update ? kOk : kRed},
+                 {game::kUpdate, has_update ? "Found" : "Missing", has_update ? kOk : kRed},
                  {"Resolution", CurrentLabel(resolution), kText},
                  {"Screen", Current(fullscreen) == 1 ? "Fullscreen" : "Window", kText}};
     float y = 175;
@@ -586,39 +617,48 @@ class Launcher final : public rex::ui::DialogBase {
       y += 29;
     }
 
-    static constexpr const char* kItems[][2] = {
-        {"Armored Core V", "Start the game"}, {"Settings", "Resolution, sound, controls"}, {"Exit", ""}};
-    if (input_.pressed[kUp]) sel_ = (sel_ + 2) % 3;
-    if (input_.pressed[kDown]) sel_ = (sel_ + 1) % 3;
+    // Each game has its own files, languages and settings, so the other one opens its own launcher.
+    std::vector<Item> items = {{kGame.title, "Start the game", Item::kStart}};
+    if (has_other_) {
+      items.insert(items.begin() + (1 - game::kIndex), {kOtherGame.title, "Change to this game", Item::kOther});
+    }
+    items.push_back({"Settings", "Resolution, sound, controls", Item::kSettings});
+    items.push_back({"Exit", "", Item::kExit});
+    const int count = int(items.size());
+    if (input_.pressed[kUp]) sel_ = (sel_ + count - 1) % count;
+    if (input_.pressed[kDown]) sel_ = (sel_ + 1) % count;
     bool accept = input_.pressed[kAccept];
     const ImVec2 moved = ImGui::GetIO().MouseDelta;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
       const Box b{373, 344 + float(i) * 54, 534, 48};
       if (c.Hovered(b) && (moved.x != 0 || moved.y != 0)) sel_ = i;
       if (c.Clicked(b)) {
         sel_ = i;
         accept = true;
       }
-      c.Text(b.x + 34, b.y + 24, 20, c.RowFrame(b, i == sel_), kItems[i][0]);
-      c.Text(b.x + b.w - 18, b.y + 24, 16, i == sel_ ? kText : kMute, kItems[i][1], 1);
+      c.Text(b.x + 34, b.y + 24, 20, c.RowFrame(b, i == sel_), items[size_t(i)].label);
+      c.Text(b.x + b.w - 18, b.y + 24, 16, i == sel_ ? kText : kMute, items[size_t(i)].help, 1);
     }
     c.Text(112, 612, 15, kMute, "Requires your own copy of the game. No game files are included.");
 
     std::string band = "Ready.";
     if (!has_game) {
-      band = game.empty() ? "The game files were not found. The README has the steps to extract the disc."
-                          : "default.xex is missing in " + game.string();
+      band = files.empty() ? "The game files were not found. The README has the steps to extract the disc."
+                          : "default.xex is missing in " + files.string();
     } else if (!has_update) {
-      band = "Title Update 3 was not found. The README has the steps to extract it.";
+      band = std::string(game::kUpdate) + " was not found. The README has the steps to extract it.";
     }
     Bars(c, "Venide", band, !has_game || !has_update);
 
-    if (input_.pressed[kBack] || (accept && sel_ == 2)) {
-      state = State::kExit;
-    } else if (accept && sel_ == 1) {
+    const auto action = items[size_t(sel_)].action;
+    if (input_.pressed[kBack] || (accept && action == Item::kExit)) {
+      decision = Decision::kExit;
+    } else if (accept && action == Item::kSettings) {
       settings_open_ = true;
+    } else if (accept && action == Item::kOther) {
+      decision = Decision::kOtherGame;
     } else if (accept && has_game && has_update) {
-      state = State::kStart;
+      decision = Decision::kStart;
     }
   }
 
@@ -659,7 +699,8 @@ class Launcher final : public rex::ui::DialogBase {
 
   Input input_;
   SettingsList list_;
-  int sel_ = 0;
+  const bool has_other_ = Exists(OtherProgram());
+  int sel_ = has_other_ ? game::kIndex : 0;
   bool settings_open_ = false;
 };
 
@@ -715,7 +756,7 @@ class Panel final : public rex::ui::DialogBase {
   // The launcher has the same settings.
   bool OnToggle() override { return g_launcher_open; }
   // This frees the mouse, but also blocks the controller for the panel itself. Without the mouse
-  // view the pad hooks in acv_hooks.cpp keep the controller from the game instead.
+  // view the pad hooks in hooks.cpp keep the controller from the game instead.
   bool WantsExclusiveInput() const override {
     auto& input = g_app->GetInput().GetSettings();
     return input.mnk_mode.Get() && input.mnk_mouse.Get();
@@ -741,19 +782,44 @@ rex::Result<void> Init(rex::app::TitleApp& app) {
   return app.GetUI().AddOverlays(kOverlays);
 }
 
-bool RunLauncher(rex::app::TitleApp& app) {
+std::optional<Decision> GetDecision(const rex::CLIArgList& args) {
+  // This game first: with both options, the two programs must not start each other for ever.
+  if (args.Has(kGame.name)) return Decision::kStart;
+  if (args.Has(kOtherGame.name)) return Decision::kOtherGame;
+  if (args.Has("no-launcher")) return Decision::kStart;
+  return std::nullopt;
+}
+
+int RunOtherGame(const rex::CLIArgList& args) {
+  const std::filesystem::path program = OtherProgram();
+#ifdef _WIN32
+  if (rex::platform::Relaunch(program, args.GetAll(), {})) return 0;
+#else
+  // The same process goes on, which Steam's game mode and the mount of an AppImage need.
+  std::string path = program.string();
+  std::vector<std::string> texts(args.GetAll().begin(), args.GetAll().end());
+  std::vector<char*> argv = {path.data()};
+  for (std::string& text : texts) argv.push_back(text.data());
+  argv.push_back(nullptr);
+  execv(path.c_str(), argv.data());
+#endif
+  std::fprintf(stderr, "%s cannot be started\n", program.string().c_str());
+  return 1;
+}
+
+Decision RunLauncher(rex::app::TitleApp& app) {
   Launcher launcher;
   g_launcher_open = true;
   {
     const auto shown = app.GetUI().AddDialog(launcher);
-    while (launcher.state == Launcher::State::kOpen && app.RunFrame()) {
+    while (!launcher.decision && app.RunFrame()) {
     }
   }
   g_launcher_open = false;
-  if (launcher.state != Launcher::State::kStart) return false;
-  if (REX_SETTINGS().GetRestartPending().empty()) return true;
+  const Decision decision = launcher.decision.value_or(Decision::kExit);
+  if (decision != Decision::kStart || REX_SETTINGS().GetRestartPending().empty()) return decision;
   Restart();
-  return false;
+  return Decision::kExit;
 }
 
 bool TakesPad(bool buttons_down) {

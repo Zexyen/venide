@@ -1,0 +1,35 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo"
+            }
+        },
+        {
+            "name": "linux-amd64",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+        },
+        {
+            "name": "win-amd64",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "linux-amd64-debug", "configurePreset": "linux-amd64", "configuration": "Debug" },
+        { "name": "linux-amd64-release", "configurePreset": "linux-amd64", "configuration": "Release" },
+        { "name": "linux-amd64-relwithdebinfo", "configurePreset": "linux-amd64", "configuration": "RelWithDebInfo" },
+        { "name": "win-amd64-debug", "configurePreset": "win-amd64", "configuration": "Debug" },
+        { "name": "win-amd64-release", "configurePreset": "win-amd64", "configuration": "Release" },
+        { "name": "win-amd64-relwithdebinfo", "configurePreset": "win-amd64", "configuration": "RelWithDebInfo" }
+    ]
+}

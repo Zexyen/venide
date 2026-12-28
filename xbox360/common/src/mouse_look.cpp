@@ -1,6 +1,5 @@
 // The mouse turns the AC and its view directly, by an angle for each step of the mouse, so it has no
 // deadzone, acceleration or turn speed of a stick. The turn speed of the AC still limits the stick.
-// The addresses are those of Title Update 3.
 
 #include "mouse_look.h"
 
@@ -12,6 +11,8 @@
 #include <rex/hid/input_system.h>
 #include <rex/ppc/hook.h>
 #include <rex/types.h>
+
+#include "game.h"
 
 namespace {
 
@@ -63,11 +64,11 @@ void ReadMouse() {
 
 }  // namespace
 
-REX_EXTERN(__imp__sub_8279DA10);
-REX_EXTERN(__imp__sub_828266E0);
-REX_EXTERN(__imp__sub_8284DBA0);
-REX_EXTERN(__imp__sub_828C6A58);
-REX_EXTERN(__imp__sub_829B7928);
+REX_EXTERN(__imp__UpdateMovement);
+REX_EXTERN(__imp__UpdateViewAngle);
+REX_EXTERN(__imp__UpdateAc);
+REX_EXTERN(__imp__UpdateScopeAngle);
+REX_EXTERN(__imp__UpdateFollowCamera);
 
 rex::Result<void> mouse_look::Register(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(settings.Register(GetSettings()));
@@ -136,54 +137,54 @@ bool LooksNow(bool scope) {
 }  // namespace
 
 // Update of one AC. The three updates below run inside of it.
-REX_HOOK_RAW(sub_8284DBA0) {
-  // What works the AC. These two classes read a controller, the others are for the AI.
-  const uint32_t worker = Word(base, ctx.r3.u32 + 456), type = worker ? Word(base, worker) : 0;
-  t_player = type == 0x82091D2C || type == 0x82091B10;
-  __imp__sub_8284DBA0(ctx, base);
+REX_HOOK_RAW(UpdateAc) {
+  // What works the AC. Two classes read a controller, the others are for the AI.
+  const uint32_t worker = Word(base, ctx.r3.u32 + game::kAcWorker), type = worker ? Word(base, worker) : 0;
+  t_player = std::ranges::contains(game::kPlayerWorkers, type);
+  __imp__UpdateAc(ctx, base);
   t_player = false;
 }
 
 // AcCameraAngleCtrl::Update(this, ac, seconds).
-REX_HOOK_RAW(sub_828266E0) {
+REX_HOOK_RAW(UpdateViewAngle) {
   const uint32_t view = ctx.r3.u32;
-  __imp__sub_828266E0(ctx, base);
+  __imp__UpdateViewAngle(ctx, base);
   if (!LooksNow(false)) return;
   const double turn = g_pitch.exchange(0);
   if (turn == 0) return;
-  auto& pitch = At(base, view + 56);
-  const float highest = At(base, view + 96), lowest = At(base, view + 100);
+  auto& pitch = At(base, view + game::kPitch);
+  const float highest = At(base, view + game::kPitchHighest), lowest = At(base, view + game::kPitchLowest);
   pitch = std::max(lowest, std::min(highest, float(pitch + turn)));
-  At(base, view + 60) = 0;  // The momentum of the stick.
-  At(base, view + 84) = 0;  // The return to level.
+  At(base, view + game::kPitchSpeed) = 0;  // The momentum of the stick.
+  At(base, view + game::kPitchReturns) = 0;  // The return to level.
 }
 
 // SnipeCameraAngleCtrl::Update(this, ac, seconds). It turns the view, not the AC.
-REX_HOOK_RAW(sub_828C6A58) {
+REX_HOOK_RAW(UpdateScopeAngle) {
   const uint32_t view = ctx.r3.u32;
   if (LooksNow(true)) {
     // The update keeps both within the limits of the cannon.
     At(base, view + 24) = float(At(base, view + 24) + g_yaw.exchange(0));
     At(base, view + 28) = float(At(base, view + 28) + g_pitch.exchange(0));
   }
-  __imp__sub_828C6A58(ctx, base);
+  __imp__UpdateScopeAngle(ctx, base);
 }
 
 // AcMoveController::Update(result, this). It turns the AC by a yaw for each 1/60 s.
-REX_HOOK_RAW(sub_8279DA10) {
+REX_HOOK_RAW(UpdateMovement) {
   const uint32_t mover = ctx.r4.u32;
   const float seconds = At(base, mover + 492);
   if (t_player) g_mover = mover;
-  if (!t_player || g_scope || seconds <= 0) return __imp__sub_8279DA10(ctx, base);
+  if (!t_player || g_scope || seconds <= 0) return __imp__UpdateMovement(ctx, base);
   // The update sets the yaw back to 0 when it is done.
   At(base, mover + 460) = float(At(base, mover + 460) + g_yaw.exchange(0) / (seconds * 60));
-  __imp__sub_8279DA10(ctx, base);
+  __imp__UpdateMovement(ctx, base);
 }
 
 // Update(this, seconds, wanted) of the camera that follows the AC. The camera goes after the wanted
 // place a little late, which hides the AC and its sight when the mouse turns the view fast. While
 // the mouse turns it, move the camera along with every change that is not a movement of the AC.
-REX_HOOK_RAW(sub_829B7928) {
+REX_HOOK_RAW(UpdateFollowCamera) {
   static uint32_t last_mover = 0;  // Only the main thread runs this.
   static float last_place[3] = {};
   const uint32_t camera = ctx.r3.u32, wanted = ctx.r5.u32;
@@ -207,5 +208,5 @@ REX_HOOK_RAW(sub_829B7928) {
     }
   }
   last_mover = mover;
-  __imp__sub_829B7928(ctx, base);
+  __imp__UpdateFollowCamera(ctx, base);
 }

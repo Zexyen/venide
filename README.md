@@ -7,8 +7,8 @@
   </picture>
 </p>
 
-A native PC static recompilation of *Armored Core V*, made from the Xbox 360 version and built on
-[ReXGlue](https://github.com/rexglue/rexglue-sdk). *Armored Core: Verdict Day* is planned.
+A native PC static recompilation of *Armored Core V* and *Armored Core: Verdict Day*, made from the
+Xbox 360 versions and built on [ReXGlue](https://github.com/rexglue/rexglue-sdk).
 
 Part of the [**Nest Program**](https://github.com/Zexyen/NEST) alongside
 [Phobos](https://github.com/Zexyen/Phobos), [Deimos](https://github.com/Zexyen/Deimos),
@@ -20,7 +20,10 @@ and [Layered](https://github.com/Zexyen/Layered).
 ## Status
 
 Early work in progress. [Downloads](https://github.com/Zexyen/venide/releases) for Windows and Linux are set up as
-[README.txt](xbox360/release/README.txt) says, or you can [build it yourself](#build).
+[README.txt](xbox360/release/README.txt) says, or you can [build it yourself](#build). Releases
+after v0.3.1 have both games in one download.
+
+### Armored Core V
 
 - **Works:** menus, saves, movies, sound, and the prologue and Story Mission 00 from start to
   finish at 30 fps. Higher frame rates, ultrawide pictures, and keyboard and mouse.
@@ -34,6 +37,17 @@ Early work in progress. [Downloads](https://github.com/Zexyen/venide/releases) f
 - **Known problems:** the game crashed once while loading and the cause is not known. Sound has gaps
   on sound devices with a buffer of 4096 samples or more.
 
+### Armored Core: Verdict Day
+
+- **Works:** menus, a new save, movies, the workshop and paint, the tutorial, and the start of Mission
+  01. Higher frame rates, ultrawide pictures, and keyboard and mouse.
+- **Tested on:** Linux with an AMD RX 9070 XT, and the World disc (En, Fr, De, Es, It) with Title
+  Update 1. Walking, turning, boosting and jumping have the same speed at 30, 120 and without a limit.
+- **Not tested yet:** sound, a mission from start to finish, sniper mode, import of an Armored Core V
+  save, Windows, online play.
+- **Known problems:** some code that counts frames was not found, such as the recoil of the AC. It may
+  run too fast above 30 fps.
+
 ### Looking for the PS3 version?
 
 Venide started from the PS3 version. That code is in the read-only
@@ -42,10 +56,16 @@ Venide started from the PS3 version. That code is in the read-only
 
 ## Build
 
-You need Clang 20 or newer (22 on Windows), CMake 3.25, Ninja, a dump of your Xbox 360 disc, and
-Title Update 3 (version 1.03) for it. An update only fits the disc it was made for: the one for the
-USA disc has title ID `4E4D084F` and media ID `320FF4C0`. These commands are for Linux. On Windows
-use the `win-amd64` presets and folders.
+You need Clang 20 or newer (22 on Windows), CMake 3.25, Ninja, a dump of your Xbox 360 disc, and the
+title update for it. An update only fits the disc it was made for:
+
+| Game | Folder | Update | Title ID | Media ID |
+| --- | --- | --- | --- | --- |
+| Armored Core V, USA | `xbox360/acv` | Title Update 3 (version 1.03) | `4E4D084F` | `320FF4C0` |
+| Verdict Day, World (En, Fr, De, Es, It) | `xbox360/acvd` | Title Update 1 (version 1.01) | `4E4D0864` | `1307F51A` |
+
+These commands are for Armored Core V on Linux. For Verdict Day, write `acvd` in place of `acv`. On
+Windows use the `win-amd64` presets and folders.
 
 ```sh
 # 1. Get the code, then the SDK. A normal clone skips the SDK, as it is over 500 MB.
@@ -76,7 +96,7 @@ This opens the Affogato Launcher, where you change the settings and start the ga
 at once, and so do the keyboard and mouse, see [Keyboard and mouse](#keyboard-and-mouse).
 
 If step 4 stops with `UnresolvedCall`, add the addresses that it lists to
-`[entrypoint.functions]` in `xbox360/acv/acv_manifest.toml` and build again.
+`[entrypoint.functions]` in `acv_manifest.toml` or `acvd_manifest.toml` and build again.
 
 If you built Venide before it needed the update, delete `xbox360/acv/generated/` before step 4. The
 build does not notice an update that is added later.
@@ -87,16 +107,20 @@ build does not notice an update that is added later.
 
 The launcher and the panel that **F9** opens in the game have the same settings: display, audio,
 controls and language. Both work with a controller, the keyboard and the mouse. A change is saved at
-once to `xbox360/acv/save/acv.toml`.
+once to `xbox360/acv/save/acv.toml`, or `xbox360/acvd/save/acvd.toml` for Verdict Day.
 
 - A setting shown in amber waits for a restart. The launcher restarts the game when you start it, and
   the panel has a button for it.
 - Language and sound buffer can only be changed in the launcher.
 - The game does not pause while the panel is open, but your AC gets no input.
 
-`--no-launcher` starts the game at once. All other ReXGlue settings are in the F4 menu, where you must
-choose **Save to config**, or on the command line, such as `--gpu.resolution_scale_x=3`. The command
-line wins over the saved settings.
+The launcher of a download also changes between the two games, which have their own settings.
+`--acv` and `--acvd` start a game at once, from `acv`, `acvd` or the AppImage. In your own build the
+two programs are in different folders, so each one only starts its own game. `--no-launcher` does that
+too, for either program.
+
+All other ReXGlue settings are in the F4 menu, where you must choose **Save to config**, or on the
+command line, such as `--gpu.resolution_scale_x=3`. The command line wins over the saved settings.
 
 ### Keyboard and mouse
 
@@ -132,14 +156,14 @@ The console shows 30 frames per second in missions. **Frame rate** raises this, 
 all, and the game keeps its speed. VSync also limits it to the rate of your screen. 30 leaves the
 timing of the console as it is.
 
-`xbox360/acv/src/frame_rate.cpp` holds the places where the game counts frames instead of time. If
-something runs too fast or too slow above 30, please report it.
+`frame_rate_sites.h` of each game holds the places where it counts frames instead of time. If something
+runs too fast or too slow above 30, please report it.
 
 ### Ultrawide
 
 **Aspect ratio** shows more to the left and right in 21:9 or 32:9. Menus, the HUD and movies keep
 their shape in the middle. Some menus show parts at the sides that a 16:9 picture hides. Other shapes
-up to 4:1 work as text, such as `--acv.aspect_ratio=24:10`.
+up to 4:1 work as text, such as `--acv.aspect_ratio=24:10`. Settings start with `acv` in both games.
 
 ### Resolution
 
@@ -165,13 +189,13 @@ commits on top. They change only the Vulkan code:
 
 ### Defaults
 
-`xbox360/acv/src/main.cpp` changes four ReXGlue defaults. The first two come from Xenia's reports
+`xbox360/common/src/app.h` changes four ReXGlue defaults. The first two come from Xenia's reports
 on [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
 [Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
 
 - `runtime.protect_zero=false`: the game crashes without it.
 - `gpu.xenos.readback_resolve=some`: ACs are reported black without readback. This mode alone
-  still mixes up the paint of AC parts, so `acv_hooks.cpp` switches to the exact `full` mode while
+  still mixes up the paint of AC parts, so `hooks.cpp` switches to the exact `full` mode while
   the game paints a part. Shaders are also compiled at once during that time, because a skipped draw
   leaves the part black. `full` all the time drops the prologue street from about 130 to 33-39 fps
   with the frame limits off. A mode set by hand turns the switching off.
@@ -181,7 +205,7 @@ on [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
 - `apu.max_queued_frames=12`: room for a sound device with a big buffer. It adds about 20 ms of
   sound delay. If the sound has gaps, try 24.
 
-`xbox360/acv/src/acv_hooks.cpp` also spaces out the audio callback, because voice lines lasted up to
+`xbox360/common/src/hooks.cpp` also spaces out the audio callback, because voice lines lasted up to
 8 times too long on a sound device with a buffer of 1024 samples or more. It also fixes a hang when a
 movie opens or is skipped, and lets the draw thread sleep while it waits for the display. Without that
 it keeps a whole CPU core busy.
@@ -190,13 +214,15 @@ it keeps a whole CPU core busy.
 
 ```text
 xbox360/
-  acv/              Armored Core V: build files, defaults (main.cpp), fixes (acv_hooks.cpp), the
-                    launcher and F9 panel (affogato.cpp), frame rate (frame_rate.cpp), keyboard and
-                    mouse (mouse_look.cpp), and ultrawide (wide_screen.cpp)
+  common/           What both games share: the build (game.cmake), defaults (app.h), fixes (hooks.cpp),
+                    the launcher and F9 panel (affogato.cpp), frame rate (frame_rate.cpp), keyboard
+                    and mouse (mouse_look.cpp), and ultrawide (wide_screen.cpp)
+  acv/              Armored Core V: its manifest, and the addresses for common/ (game.h, *_sites.h)
+  acvd/             Armored Core: Verdict Day, the same files
   release/          Builds the downloads (release.sh)
   rexglue-sdk/      ReXGlue SDK v0.16.0 with our fixes (submodule)
 docs/brand/         VENIDE logo, mark and icon set
 ```
 
-The extracted disc (`xbox360/acv/assets/`) and update (`xbox360/acv/update/`), the code generated
-from them (`xbox360/acv/generated/`), saves and builds are gitignored and never committed.
+The extracted disc (`assets/`) and update (`update/`) of each game, the code generated from them
+(`generated/`), saves and builds are gitignored and never committed.
