@@ -149,8 +149,8 @@ The game draws at 1280x720. **Render resolution** makes it sharper.
 | --- | --- | --- | --- |
 | 720p | 1280x720 | about 250 fps | about 1 GB |
 | 1440p | 2560x1440 | about 255 fps | about 3.5 GB |
-| 4K | 3840x2160 | about 110 fps | about 6 GB |
-| 5K | 5120x2880 | about 27 fps, too slow | full, 16 GB is not enough |
+| 4K | 3840x2160 | about 200 fps | about 6 GB |
+| 5K | 5120x2880 | about 110 fps | full on a 16 GB card |
 
 Measured on Linux with an RX 9070 XT and a Ryzen 7 7800X3D.
 
@@ -159,7 +159,8 @@ The build applies the patches in `xbox360/patches` to the SDK. They change only 
 - `rexglue-scaled-readback.patch`: from 4K on, ACs are black without it.
 - `rexglue-readback-some.patch`: skips copies that nothing reads, about 15% more frames at 4K.
 - `rexglue-resolve-to-texture.patch`: from 1440p on, writes rendered images straight into the textures
-  that the game reads. Loading them again took 40% of the GPU time at 4K.
+  that the game reads. Loading them again took 40% of the GPU time at 4K. The copy to guest memory took
+  another 35%, so it is made later, and only if something reads it.
 
 ### Defaults
 
