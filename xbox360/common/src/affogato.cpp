@@ -14,6 +14,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -22,6 +23,8 @@
 
 #include <imgui.h>
 
+#include <rex/filesystem/file_system_factory.h>
+#include <rex/filesystem/stfs.h>
 #include <rex/hid/input_system.h>
 #include <rex/kernel/title_paths.h>
 #include <rex/platform/file.h>
@@ -532,7 +535,99 @@ class Launcher final : public rex::ui::DialogBase {
     return true;
   }
 
+  bool WantsFile() const { return wants_file_; }
+
+  // Asks for the disc image, or for the update when the disc is there, and copies the files out of it.
+  // Not from Draw, as the dialog waits for the player.
+  void ChooseFile(rex::ui::IUISystem& ui) {
+    wants_file_ = false;
+    const Files files;
+    const bool disc = !files.has_game;
+    rex::ui::FileDialogConfig config;
+    config.title = std::string("Choose ") + (disc ? "the disc image" : game::kUpdate) + " of " + kGame.title;
+    if (disc) config.filters = {{"Disc image", "iso"}, {"All files", "*"}};
+    const auto chosen = ui.ShowFileDialog(config);
+    if (!chosen) {
+      error_ = "The file dialog did not open: " + chosen.error().GetDescription();
+      return;
+    }
+    // Canceled. Zenity then gives an empty path.
+    if (chosen->empty() || chosen->front().empty()) return;
+    auto opened = REX_FILES()->OpenContainer(chosen->front());
+    if (!opened || !Fits(**opened, disc)) {
+      error_ = disc ? std::string("This is not an Xbox 360 disc image of ") + kGame.title + ", " + game::kDisc + "."
+                    : std::string("This is not ") + game::kUpdate + " for this disc. If it is a zip, extract it first.";
+      return;
+    }
+    error_.clear();
+    copy_folder_ = disc ? files.game : files.update;
+    // An unfinished copy must not look like a game.
+    if (disc) copy_folder_ += ".part";
+    copy_size_ = 0;
+    for (const auto& node : (*opened)->GetNodes()) copy_size_ += node.info.size;
+    copying_ = true;
+    copier_ = std::jthread([this, files, disc, image = std::move(*opened)] {
+      error_ = Copy(*image, copy_folder_, files, disc);
+      copying_ = false;
+    });
+  }
+
  private:
+  struct Files {
+    std::filesystem::path game = g_app->GetTitleRuntime().GetTitlePaths().game_root.Get();
+    std::filesystem::path update = g_app->GetTitleRuntime().GetTitlePaths().update_root.Get();
+    bool has_game = Exists(game / "default.xex");
+    bool has_update = Exists(game / "default.xexp") && Exists(update);
+  };
+
+  // Whether an image is the disc, or the update, that this program was made from.
+  static bool Fits(const rex::filesystem::IContainerImage& image, bool disc) {
+    const auto fits = [](const rex::kernel::XEXOptExecutionInfo* info) {
+      return info && info->title_id == game::kTitleId && info->media_id == game::kMediaId;
+    };
+    if (!disc) {
+      return image.GetHeader() && image.Find("default.xexp") && fits(&image.GetHeader()->metadata.execution_info);
+    }
+    const auto* program = image.Find("default.xex");
+    if (!program) return false;
+    std::vector<uint8_t> bytes(program->info.size);
+    const auto read = image.Read(*program, 0, bytes);
+    if (!read || *read != bytes.size()) return false;
+    const auto xex = REX_FILES()->ParseXEX(bytes);
+    using rex::kernel::XEXHeaderKey;
+    return xex &&
+           fits((*xex)->GetOptHeader<rex::kernel::XEXOptExecutionInfo>(XEXHeaderKey::kXEXHeaderExecutionInfo));
+  }
+
+  // Returns the text of the error, empty when it worked.
+  static std::string Copy(const rex::filesystem::IContainerImage& image, const std::filesystem::path& folder,
+                          const Files& files, bool disc) {
+    std::error_code error;
+    if (disc) std::filesystem::remove_all(folder, error);
+    if (const auto extracted = image.Extract(folder); !extracted) return extracted.error().GetDescription();
+    if (disc) {
+      // This only removes an empty folder.
+      if (std::filesystem::is_directory(files.game, error)) std::filesystem::remove(files.game, error);
+      std::filesystem::rename(folder, files.game, error);
+    } else {
+      // The game reads this one next to default.xex.
+      std::filesystem::copy_file(folder / "default.xexp", files.game / "default.xexp",
+                                 std::filesystem::copy_options::overwrite_existing, error);
+    }
+    return error ? "Cannot write to " + files.game.string() + ": " + error.message() : std::string();
+  }
+
+  int CopiedPercent() const {
+    uint64_t copied = 0;
+    std::error_code error;
+    for (std::filesystem::recursive_directory_iterator it(copy_folder_, error), end; !error && it != end;
+         it.increment(error)) {
+      std::error_code gone;
+      if (it->is_regular_file(gone)) copied += it->file_size(gone);
+    }
+    return int(std::min<uint64_t>(copied * 100 / std::max<uint64_t>(copy_size_, 1), 99));
+  }
+
   struct Item {
     const char* label;
     const char* help;
@@ -587,10 +682,8 @@ class Launcher final : public rex::ui::DialogBase {
   }
 
   void Title(const Canvas& c) {
-    const auto& paths = g_app->GetTitleRuntime().GetTitlePaths();
-    const std::filesystem::path files = paths.game_root.Get(), update = paths.update_root.Get();
-    const bool has_game = !files.empty() && Exists(files / "default.xex");
-    const bool has_update = !files.empty() && Exists(files / "default.xexp") && !update.empty() && Exists(update);
+    const auto [game_folder, update_folder, has_game, has_update] = Files();
+    const bool copying = copying_;
     const Row& resolution = Tabs()[0].rows[0];
     const Row& fullscreen = Tabs()[0].rows[1];
 
@@ -618,7 +711,9 @@ class Launcher final : public rex::ui::DialogBase {
     }
 
     // Each game has its own files, languages and settings, so the other one opens its own launcher.
-    std::vector<Item> items = {{kGame.title, "Start the game", Item::kStart}};
+    std::vector<Item> items = {
+        {kGame.title, !has_game ? "Choose the disc image" : !has_update ? choose_update_.c_str() : "Start the game",
+         Item::kStart}};
     if (has_other_) {
       items.insert(items.begin() + (1 - game::kIndex), {kOtherGame.title, "Change to this game", Item::kOther});
     }
@@ -642,13 +737,17 @@ class Launcher final : public rex::ui::DialogBase {
     c.Text(112, 612, 15, kMute, "Requires your own copy of the game. No game files are included.");
 
     std::string band = "Ready.";
-    if (!has_game) {
-      band = files.empty() ? "The game files were not found. The README has the steps to extract the disc."
-                          : "default.xex is missing in " + files.string();
+    if (copying) {
+      band = "Copying the files: " + std::to_string(CopiedPercent()) + "%";
+    } else if (!error_.empty()) {
+      band = error_;
+    } else if (!has_game) {
+      band = std::string("Choose the .iso of your own Xbox 360 disc: ") + game::kDisc + ".";
     } else if (!has_update) {
-      band = std::string(game::kUpdate) + " was not found. The README has the steps to extract it.";
+      band = std::string("Choose ") + game::kUpdate + " for the disc. If it is in a zip, extract it first.";
     }
-    Bars(c, "Venide", band, !has_game || !has_update);
+    Bars(c, "Venide", band, !copying && (!error_.empty() || !has_game || !has_update));
+    if (copying) return;
 
     const auto action = items[size_t(sel_)].action;
     if (input_.pressed[kBack] || (accept && action == Item::kExit)) {
@@ -659,6 +758,8 @@ class Launcher final : public rex::ui::DialogBase {
       decision = Decision::kOtherGame;
     } else if (accept && has_game && has_update) {
       decision = Decision::kStart;
+    } else if (accept) {
+      wants_file_ = true;
     }
   }
 
@@ -700,8 +801,16 @@ class Launcher final : public rex::ui::DialogBase {
   Input input_;
   SettingsList list_;
   const bool has_other_ = Exists(OtherProgram());
+  const std::string choose_update_ = std::string("Choose ") + game::kUpdate;
   int sel_ = has_other_ ? game::kIndex : 0;
   bool settings_open_ = false;
+  bool wants_file_ = false;
+  std::string error_;  // The thread writes it while copying_ is set.
+  std::filesystem::path copy_folder_;
+  uint64_t copy_size_ = 0;
+  std::atomic<bool> copying_ = false;
+  // shortcut: closing the window waits until the copy is done, copy file by file if that takes too long.
+  std::jthread copier_;
 };
 
 // ---------------------------------------------------------------------------------- In-game panel
@@ -813,6 +922,7 @@ Decision RunLauncher(rex::app::TitleApp& app) {
   {
     const auto shown = app.GetUI().AddDialog(launcher);
     while (!launcher.decision && app.RunFrame()) {
+      if (launcher.WantsFile()) launcher.ChooseFile(app.GetUI());
     }
   }
   g_launcher_open = false;

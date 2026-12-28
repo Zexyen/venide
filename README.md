@@ -114,7 +114,8 @@ once to `xbox360/acv/save/acv.toml`, or `xbox360/acvd/save/acvd.toml` for Verdic
 - Language and sound buffer can only be changed in the launcher.
 - The game does not pause while the panel is open, but your AC gets no input.
 
-The launcher of a download also changes between the two games, which have their own settings.
+The launcher of a download also changes between the two games, which have their own settings. If the
+game files or the update are missing, it asks for your disc image and title update and copies them.
 `--acv` and `--acvd` start a game at once, from `acv`, `acvd` or the AppImage. In your own build the
 two programs are in different folders, so each one only starts its own game. `--no-launcher` does that
 too, for either program.

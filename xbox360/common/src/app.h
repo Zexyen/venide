@@ -41,15 +41,16 @@ class VenideApp : public rex::app::TitleApp {
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.xenos.clear_memory_page_state", "false"));
 
     // The game, the update and the saves are next to this program or above its build folder. Without a
-    // game there, an AppImage uses the user's data folder, as its own folder is read-only.
+    // game there, the launcher puts it next to the program. An AppImage uses the user's data folder, as
+    // its own folder is read-only.
     // ACV has no folder of its own there, as its first releases had none and must find their saves.
     const std::string folder = name_ == "acv" ? "" : name_;
     std::filesystem::path above = rex::platform::GetExecutableFolder();
     std::error_code error;
     while (!std::filesystem::exists(above / folder / "assets/default.xex", error)) {
       if (above == above.parent_path()) {
-        if (!rex::platform::IsPackagedApp()) return rex::Ok();
-        above = rex::platform::GetUserFolder() / "venide";
+        above = rex::platform::IsPackagedApp() ? rex::platform::GetUserFolder() / "venide"
+                                               : rex::platform::GetExecutableFolder();
         break;
       }
       above = above.parent_path();

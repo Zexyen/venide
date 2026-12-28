@@ -8,6 +8,9 @@ namespace game {
 
 constexpr int kIndex = 0;  // In affogato::kGames.
 constexpr char kUpdate[] = "Title Update 3";
+// The disc that the update and the addresses fit.
+constexpr char kDisc[] = "USA";
+constexpr uint32_t kTitleId = 0x4E4D084F, kMediaId = 0x320FF4C0;
 // The languages on the disc, for kernel.user_language.
 struct Language {
   const char* name;

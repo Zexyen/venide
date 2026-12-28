@@ -29,32 +29,25 @@ What you need
 Setup
 -----
 
-The update is the file itself, not a zip of it.
+Windows: extract the whole .zip to a folder of your own, not Program Files, and
+start acv.exe. Windows may warn that the program is not signed: choose More info,
+then Run anyway.
 
-Windows: extract the whole .zip to a folder of your own, not Program Files. Open
-a Command Prompt in that folder and run these with the paths of your files.
+Linux: allow the AppImage to run, in its properties or with chmod +x, and start it.
 
-Armored Core V:
+This opens the Affogato Launcher. Then, for each game that you want to play:
 
-  rexglue.exe vfs dump "C:\path\to\acv.iso" assets
-  rexglue.exe vfs dump "C:\path\to\title-update" update
-  copy update\default.xexp assets
+  1. Choose the game, and then its disc image (.iso). It is then copied, which
+     can take a few minutes on a slow disk.
+  2. Choose the game again, and then its title update. This is the file itself,
+     so extract it first if it is in a zip.
+  3. Choose the game again to start it.
 
-Verdict Day, which has its files in the acvd folder:
+After this the disc image and the update are not needed any more.
 
-  rexglue.exe vfs dump "C:\path\to\acvd.iso" acvd\assets
-  rexglue.exe vfs dump "C:\path\to\title-update" acvd\update
-  copy acvd\update\default.xexp acvd\assets
+On Linux, this does the same without the launcher:
 
-Linux: open a terminal in the folder of the AppImage and run these with the paths
-of your files. Run the second one once for each game:
-
-  chmod +x Venide-PC-*.AppImage
   ./Venide-PC-*.AppImage --setup /path/to/disc.iso /path/to/title-update
-
-After this you only need to start acv.exe or the AppImage. It opens the Affogato
-Launcher, which shows if the game files and the update were found. Windows may
-warn that the program is not signed: choose More info, then Run anyway.
 
 
 Playing
