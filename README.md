@@ -162,9 +162,9 @@ runs too fast or too slow above 30, please report it.
 
 ### Ultrawide
 
-**Aspect ratio** shows more to the left and right in 21:9 or 32:9. Menus, the HUD and movies keep
-their shape in the middle. Some menus show parts at the sides that a 16:9 picture hides. Other shapes
-up to 4:1 work as text, such as `--acv.aspect_ratio=24:10`. Settings start with `acv` in both games.
+**Aspect ratio** shows more to the left and right in missions in 21:9 or 32:9, with the HUD in the
+middle. Menus and movies stay 16:9. Other shapes up to 4:1 work as text, such as
+`--acv.aspect_ratio=24:10`. Settings start with `acv` in both games.
 
 ### Resolution
 

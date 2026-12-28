@@ -105,7 +105,7 @@ const std::vector<Tab>& Tabs() {
           {"240", "240"}, {"No limit", "0"}},
          0},
         {"Aspect ratio",
-         "Shows more to the left and right on an ultrawide screen. Menus and movies keep their shape.",
+         "Shows more to the left and right in missions on an ultrawide screen. Menus and movies stay 16:9.",
          {"acv.aspect_ratio"},
          {{"16:9", "16:9"}, {"21:9 (2560x1080)", "64:27"}, {"21:9 (3440x1440)", "43:18"}, {"32:9", "32:9"}},
          0},
