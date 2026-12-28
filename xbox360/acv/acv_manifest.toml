@@ -12,6 +12,59 @@ out_directory_path = "generated/default"
 setjmp_address = 0x830FEB80
 longjmp_address = 0x830FB560
 
-# Functions that codegen reports as UnresolvedCall go here:
-# [entrypoint.functions]
-# 0x82001234 = {}
+# Registers in C++ variables, which the compiler can keep in registers of the PC. This makes the
+# game code much faster.
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+cr_as_local = true
+non_argument_as_local = true
+non_volatile_as_local = true
+forward_stack_stores = true
+
+# Functions that codegen reports as UnresolvedCall go here, as 0x82001234 = {}
+[entrypoint.functions]
+# These read registers that their caller set. Codegen reports them, see non_volatile_as_local.
+0x828CB2F0 = { share_registers = true }
+0x831F5590 = { share_registers = true }
+0x8336E930 = { share_registers = true }
+0x8337CC00 = { share_registers = true }
+0x8337FF30 = { share_registers = true }
+0x833803B8 = { share_registers = true }
+0x833ACDD0 = { share_registers = true }
+0x833B6F68 = { share_registers = true }
+0x833F7350 = { share_registers = true }
+0x833F7988 = { share_registers = true }
+0x8344BE18 = { share_registers = true }
+0x8344CBD0 = { share_registers = true }
+0x8344CF48 = { share_registers = true }
+0x8344F558 = { share_registers = true }
+0x834500B8 = { share_registers = true }
+0x83452778 = { share_registers = true }
+0x83452AF0 = { share_registers = true }
+0x83452C10 = { share_registers = true }
+0x83452D28 = { share_registers = true }
+0x83452E98 = { share_registers = true }
+0x83452FD8 = { share_registers = true }
+0x83453180 = { share_registers = true }
+0x83453570 = { share_registers = true }
+0x8346C8C8 = { share_registers = true }
+0x8346D8B0 = { share_registers = true }
+0x8346DF00 = { share_registers = true }
+0x8346E458 = { share_registers = true }
+0x8346E9C8 = { share_registers = true }
+0x8346ED70 = { share_registers = true }
+0x8346F030 = { share_registers = true }
+0x8346F298 = { share_registers = true }
+0x834703C0 = { share_registers = true }
+0x83480C00 = { share_registers = true }
+0x83480D50 = { share_registers = true }
+0x83480FB0 = { share_registers = true }
+0x83481108 = { share_registers = true }
+0x83481380 = { share_registers = true }
+0x834814E8 = { share_registers = true }
+0x834817A0 = { share_registers = true }
+0x83481B98 = { share_registers = true }
+0x834985E8 = { share_registers = true }
+0x83499090 = { share_registers = true }
+0x834998C8 = { share_registers = true }

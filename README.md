@@ -145,32 +145,44 @@ up to 4:1 work as text, such as `--acv.aspect_ratio=24:10`.
 
 The game draws at 1280x720. **Render resolution** makes it sharper.
 
-| Setting | Resolution | Speed in AC Test on an RX 9070 XT | Video memory |
+| Setting | Resolution | Speed in AC Test without limits | Video memory |
 | --- | --- | --- | --- |
-| 1440p | 2560x1440 | 30 fps, about 60% load | about 3.5 GB |
-| 4K | 3840x2160 | 30 fps, about 85% load | about 5 GB |
-| 5K | 5120x2880 | 21 fps, too slow | about 9 GB |
+| 720p | 1280x720 | about 250 fps | about 1 GB |
+| 1440p | 2560x1440 | about 255 fps | about 3.5 GB |
+| 4K | 3840x2160 | about 110 fps | about 6 GB |
+| 5K | 5120x2880 | about 27 fps, too slow | full, 16 GB is not enough |
 
-From 4K on, ACs are black without `xbox360/patches/rexglue-scaled-readback.patch`. The build applies
-the patches in that folder to the SDK.
+Measured on Linux with an RX 9070 XT and a Ryzen 7 7800X3D.
+
+The build applies the patches in `xbox360/patches` to the SDK. They change only the Vulkan code:
+
+- `rexglue-scaled-readback.patch`: from 4K on, ACs are black without it.
+- `rexglue-readback-some.patch`: skips copies that nothing reads, about 15% more frames at 4K.
+- `rexglue-resolve-to-texture.patch`: from 1440p on, writes rendered images straight into the textures
+  that the game reads. Loading them again took 40% of the GPU time at 4K.
 
 ### Defaults
 
-`xbox360/acv/src/main.cpp` changes three ReXGlue defaults. The first two come from Xenia's reports
+`xbox360/acv/src/main.cpp` changes four ReXGlue defaults. The first two come from Xenia's reports
 on [ACV](https://github.com/xenia-project/game-compatibility/issues/280) and
 [Verdict Day](https://github.com/xenia-canary/game-compatibility/issues/1277):
 
 - `runtime.protect_zero=false`: the game crashes without it.
 - `gpu.xenos.readback_resolve=some`: ACs are reported black without readback. This mode alone
   still mixes up the paint of AC parts, so `acv_hooks.cpp` switches to the exact `full` mode while
-  the game paints a part. `full` all the time drops the prologue street from about 130 to 33-39 fps
+  the game paints a part. Shaders are also compiled at once during that time, because a skipped draw
+  leaves the part black. `full` all the time drops the prologue street from about 130 to 33-39 fps
   with the frame limits off. A mode set by hand turns the switching off.
+- `gpu.xenos.clear_memory_page_state=false`: the SDK default sends all memory in use to the GPU again
+  in every frame, which costs a third of the frame rate. If a picture shows old or wrong textures,
+  try `true`.
 - `apu.max_queued_frames=12`: room for a sound device with a big buffer. It adds about 20 ms of
   sound delay. If the sound has gaps, try 24.
 
 `xbox360/acv/src/acv_hooks.cpp` also spaces out the audio callback, because voice lines lasted up to
 8 times too long on a sound device with a buffer of 1024 samples or more. It also fixes a hang when a
-movie opens or is skipped.
+movie opens or is skipped, and lets the draw thread sleep while it waits for the display. Without that
+it keeps a whole CPU core busy.
 
 ## Layout
 
