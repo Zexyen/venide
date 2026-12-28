@@ -1,5 +1,5 @@
-// The shape of the picture. The 3D view gets wider, the HUD and the menus keep their shape in the
-// middle.
+// The shape of the picture. Missions get wider, with the HUD in the middle; menus and movies stay
+// 16:9.
 
 #pragma once
 
