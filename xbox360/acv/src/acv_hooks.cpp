@@ -7,6 +7,7 @@
 #include <mutex>
 #include <thread>
 
+#include <rex/platform/thread.h>
 #include <rex/ppc/hook.h>
 #include <rex/ppc/midasm.h>
 #include <rex/settings_registry.h>
@@ -28,6 +29,13 @@ REX_MIDASM_HOOK(MovieStopWait, (PPCRegister& timeout_us)) {
 }
 REX_MIDASM_AT(MovieStopWait, 0x824417F0, after, r4);
 
+// The draw thread polls without a pause while two frames wait for the display, which keeps a whole CPU
+// core busy at any limited frame rate. Sleep between the polls, the frames in the queue hide the delay.
+REX_MIDASM_HOOK(FrameQueueWait, (PPCRegister& queued)) {
+  if (queued.u32 >= 2) rex::platform::SleepFor(std::chrono::microseconds(200));
+}
+REX_MIDASM_AT(FrameQueueWait, 0x82B11A00, after, r10);
+
 // Exact copies of rendered images wait for the GPU, which halves the frame rate when always on.
 // "some" copies only the first render to an address. The game paints every AC part in one shared
 // image, so parts got the paint of another part, or black. Both functions below render an image
@@ -46,6 +54,10 @@ class ExactReadback {
     // A mode that the user chose ranks above the title layer, so it stays.
     (void)REX_SETTINGS().SetText(rex::SettingLayer::kTitle, "gpu.xenos.readback_resolve",
                                  running ? "full" : "some");
+    // A draw whose shader is still being compiled is skipped. The image is painted only once, so
+    // the part would stay black.
+    (void)REX_SETTINGS().SetText(rex::SettingLayer::kTitle, "gpu.xenos.async_shader_compilation",
+                                 running ? "false" : "true");
   }
 };
 

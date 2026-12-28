@@ -33,6 +33,9 @@ class AcvApp : public rex::app::TitleApp {
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "apu.max_queued_frames", "12"));
     // The game reads back the AC paint that it renders. Without this, ACs are black.
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.xenos.readback_resolve", "some"));
+    // By default the SDK sends all memory in use to the GPU again in every frame. Writes to that
+    // memory are watched, so this is not necessary and costs a third of the frame rate.
+    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.xenos.clear_memory_page_state", "false"));
 
     // The game, the update and the saves are next to this program or above its build folder. Without a
     // game there, an AppImage uses the user's data folder, as its own folder is read-only.
