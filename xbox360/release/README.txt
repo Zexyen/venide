@@ -73,6 +73,9 @@ Saves and settings are in the save folder, and those of Verdict Day in acvd/save
            them by itself. From the .tar.gz of v0.3.0, move save, assets and update
            there
 
+A new save in Verdict Day can import your Armored Core V save. Choose Transfer Data
+when the game asks. You can only do this before you register your pilot.
+
 Saves of v0.1.0 and v0.2-beta1 are from
 the PS3 version and do not work here.
 
