@@ -1,11 +1,12 @@
 // Fixes for the games.
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <mutex>
-#include <thread>
 
 #include <rex/kernel/object/kernel_thread.h>
+#include <rex/platform/thread.h>
 #include <rex/ppc/hook.h>
 #include <rex/ppc/midasm.h>
 #include <rex/settings_registry.h>
@@ -80,8 +81,13 @@ REX_HOOK_RAW(PaintEmblem) {
 REX_HOOK_RAW(MixAudioFrame) {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point next;  // Only the audio worker thread runs this.
-  std::this_thread::sleep_until(next);
-  next = Clock::now() + std::chrono::microseconds(5000);
+  // The standard sleep rounds up to whole milliseconds on Windows. With 1 ms timer ticks that can make it
+  // 6 ms per call, then the queue runs empty and the sound has gaps all the time. I only tested that with
+  // simulated ticks on Linux, not on a real Windows PC.
+  const auto wait = std::chrono::ceil<std::chrono::microseconds>(next - Clock::now());
+  if (wait.count() > 0) rex::platform::SleepFor(wait);
+  // Catch up if a sleep took too long, but only by 2 ms, otherwise the calls bunch up again.
+  next = std::max(next, Clock::now() - std::chrono::microseconds(2000)) + std::chrono::microseconds(5000);
   __imp__MixAudioFrame(ctx, base);
 }
 
