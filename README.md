@@ -133,7 +133,7 @@ The mouse turns the AC and its view directly, by the same angle at every frame r
 | Mouse, or I J K L | Right stick | Turn and look | |
 | Left mouse button | RT | Right arm weapon, scan | |
 | Right mouse button | LT | Left arm weapon, spot | |
-| Space, Enter | A | Jump, boost drive | Confirm |
+| Space, Enter | A | Jump, boost drive | Confirm, start on the title screen |
 | Left Shift | X | High boost, boost charge | |
 | Left Ctrl | Left stick press | Glide boost | |
 | Q | LB | Boost on or off | Tab to the left |

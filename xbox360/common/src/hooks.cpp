@@ -1,6 +1,7 @@
 // Fixes for the games.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -19,6 +20,7 @@ REX_EXTERN(__imp__PaintEmblem);
 REX_EXTERN(__imp__MixAudioFrame);
 REX_EXTERN(__imp__GetPadState);
 REX_EXTERN(__imp__GetPadKeystroke);
+REX_EXTERN(__imp__UpdateTitle);
 
 // The movie stop thread waits forever for a PulseEvent, and a pulse sent while it is busy is lost:
 // the game then hangs when a movie opens or is skipped. Wait 16 ms at a time instead, the thread
@@ -91,6 +93,14 @@ REX_HOOK_RAW(MixAudioFrame) {
   __imp__MixAudioFrame(ctx, base);
 }
 
+// When the PRESS START screen was last updated.
+static std::atomic<std::chrono::steady_clock::time_point> g_title{};
+
+REX_HOOK_RAW(UpdateTitle) {
+  g_title = std::chrono::steady_clock::now();
+  __imp__UpdateTitle(ctx, base);
+}
+
 // The controller works the Affogato panel while it is open, so the game must not see it.
 // XInputGetState(user, state). The buttons, triggers and sticks are 12 bytes after the packet number.
 REX_HOOK_RAW(GetPadState) {
@@ -101,6 +111,11 @@ REX_HOOK_RAW(GetPadState) {
   static constexpr uint8_t kNeutral[12] = {};
   const bool panel = affogato::TakesPad(std::memcmp(pad, kNeutral, 4) != 0);
   if (panel) std::memset(pad, 0, sizeof kNeutral);
+  // Start is Escape on the keyboard, which is hard to guess on PRESS START. Enter and Space are A,
+  // so A counts as Start there too (#31).
+  if ((pad[0] & 0x10) && std::chrono::steady_clock::now() - g_title.load() < std::chrono::milliseconds(100)) {
+    pad[1] |= 0x10;
+  }
   mouse_look::Update(panel);
 }
 

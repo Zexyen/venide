@@ -30,6 +30,7 @@ forward_stack_stores = true
 0x83484C20 = { name = "MixAudioFrame" }
 0x83294558 = { name = "GetPadState" }
 0x83294630 = { name = "GetPadKeystroke" }
+0x82B2ECE0 = { name = "UpdateTitle" }
 0x82824E20 = { name = "IsFalling" }
 0x824A86C8 = { name = "SetFlatRect" }
 0x82BA1398 = { name = "PlaceOnScreen" }
