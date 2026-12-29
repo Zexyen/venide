@@ -10,6 +10,8 @@
 #include <utility>
 
 #include <rex/app/title_app.h>
+#include <rex/logging/log_category.h>
+#include <rex/path_settings.h>
 #include <rex/platform/file.h>
 #include <rex/string/text.h>
 
@@ -56,6 +58,7 @@ class VenideApp : public rex::app::TitleApp {
       above = above.parent_path();
     }
     const std::filesystem::path root = above / folder;
+    if (name_ == "acvd") acv_saves_ = above / "save" / kAcvSaves;
     const std::pair<const char*, std::filesystem::path> paths[] = {{"title.game_root", root / "assets"},
                                                                    {"title.update_root", root / "update"},
                                                                    {"app.user_root", root / "save"}};
@@ -74,10 +77,30 @@ class VenideApp : public rex::app::TitleApp {
 
   rex::Result<void> OnInit() override {
     REX_TRY_VOID(TitleApp::OnInit());
+    CopyAcvSaves();
     return affogato::Init(*this);
   }
 
  private:
+  // The SDK's only profile, and the title ID of ACV.
+  static constexpr char kAcvSaves[] = "B13EBABEBABEBABE/4E4D084F";
+
+  // Verdict Day can import an ACV save, but it only looks in its own save folder. It never writes to
+  // these, so a new copy at every start keeps them up to date.
+  void CopyAcvSaves() const {
+    std::error_code error;
+    if (acv_saves_.empty() || !std::filesystem::exists(acv_saves_, error)) return;
+    const std::filesystem::path to = REX_PATHS().user_root.Get() / kAcvSaves;
+    std::filesystem::create_directories(to, error);
+    if (!error) {
+      std::filesystem::copy(
+          acv_saves_, to,
+          std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, error);
+    }
+    if (error) REXLOG_WARN("The Armored Core V saves cannot be copied for the import: {}", error.message());
+  }
+
+  std::filesystem::path acv_saves_;
   std::string name_;
 };
 

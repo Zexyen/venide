@@ -39,12 +39,11 @@ after v0.3.1 have both games in one download.
 
 ### Armored Core: Verdict Day
 
-- **Works:** menus, a new save, movies, the workshop and paint, the tutorial, and the start of Mission
-  01. Higher frame rates, ultrawide pictures, and keyboard and mouse.
+- **Works:** menus, a new save, import of an Armored Core V save, movies, the workshop and paint, the
+  tutorial, and the start of Mission 01. Higher frame rates, ultrawide pictures, and keyboard and mouse.
 - **Tested on:** Linux with an AMD RX 9070 XT, and the World disc (En, Fr, De, Es, It) with Title
   Update 1. Walking, turning, boosting and jumping have the same speed at 30, 120 and without a limit.
-- **Not tested yet:** sound, a mission from start to finish, sniper mode, import of an Armored Core V
-  save, Windows, online play.
+- **Not tested yet:** sound, a mission from start to finish, sniper mode, Windows, online play.
 - **Known problems:** some code that counts frames was not found, such as the recoil of the AC. It may
   run too fast above 30 fps.
 
