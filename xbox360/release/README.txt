@@ -62,8 +62,9 @@ To start a game without the launcher, for example from a shortcut or Steam:
   Windows: acv.exe --acv                  or  acv.exe --acvd
   Linux:   ./Venide-PC-*.AppImage --acv   or  ./Venide-PC-*.AppImage --acvd
 
-F9 opens the settings in the game. A controller, or keyboard and mouse, work at
-once. The keys are listed at https://github.com/Zexyen/venide#keyboard-and-mouse
+F9 opens the settings in the game, with a button to quit it. A controller, or
+keyboard and mouse, work at once. The keys are listed at
+https://github.com/Zexyen/venide#keyboard-and-mouse
 
 Saves and settings are in the save folder, and those of Verdict Day in acvd/save:
 

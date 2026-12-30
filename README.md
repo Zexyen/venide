@@ -110,6 +110,7 @@ once to `xbox360/acv/save/acv.toml`, or `xbox360/acvd/save/acvd.toml` for Verdic
 
 - A setting shown in amber waits for a restart. The launcher restarts the game when you start it, and
   the panel has a button for it.
+- **Quit game** in the panel closes the game. Progress since the last save is lost.
 - Language and sound buffer can only be changed in the launcher.
 - The game does not pause while the panel is open, but your AC gets no input.
 
