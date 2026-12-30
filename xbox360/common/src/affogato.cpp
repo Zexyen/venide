@@ -829,9 +829,9 @@ class Panel final : public rex::ui::DialogBase {
     c.Text(536, 36, 16, kMute, "Venide", 1);
 
     const bool pending = !REX_SETTINGS().GetRestartPending().empty();
-    list_.Update(c, input_, {24, 66, 512, 0}, 210, pending ? 2 : 1);
-    const int rows = int(list_.Active().rows.size());
-    list_.sel = std::min(list_.sel, rows + (pending ? 1 : 0));
+    list_.Update(c, input_, {24, 66, 512, 0}, 210, pending ? 3 : 2);
+    const int rows = int(list_.Active().rows.size()), quit = rows + (pending ? 2 : 1);
+    list_.sel = std::min(list_.sel, quit);
 
     const Box info{24, height - 232, 512, 116};
     c.Panel(info);
@@ -840,17 +840,23 @@ class Panel final : public rex::ui::DialogBase {
       text = list_.error;
     } else if (const Row* row = list_.Selected()) {
       text = row->help;
+    } else if (list_.sel == quit) {
+      text = "Closes the game. Progress since the last save is lost.";
     } else if (list_.sel == rows + 1) {
       text = "Closes the game and starts it again. Progress since the last save is lost.";
     }
     c.Wrapped({info.x + 16, info.y + 14, info.w - 32, 0}, 17, list_.error.empty() ? kText : kRed, text);
 
     const float y = height - 94;
-    const bool reset = c.Button({24, y, 150, 36}, "Reset tab", false, list_.sel == rows);
+    const bool reset = c.Button({24, y, 112, 36}, "Reset tab", false, list_.sel == rows);
     if (reset || (input_.pressed[kAccept] && list_.sel == rows)) list_.Reset();
     if (pending) {
-      const bool restart = c.Button({190, y, 346, 36}, "Restart now to apply changes", true, list_.sel == rows + 1);
+      const bool restart = c.Button({152, y, 256, 36}, "Restart now to apply changes", true, list_.sel == rows + 1);
       if (restart || (input_.pressed[kAccept] && list_.sel == rows + 1)) Restart();
+    }
+    if (c.Button({424, y, 112, 36}, "Quit game", true, list_.sel == quit) ||
+        (input_.pressed[kAccept] && list_.sel == quit)) {
+      rex::app::RequestShutdown(0);
     }
     c.Hints(536, height - 28, input_.pad,
             {{"Q E", "LB RB", "Tab"}, {"ARROWS", "D-PAD", "Change"}, {"ESC", "B", "Close"}});
